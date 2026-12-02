@@ -69,6 +69,7 @@ def disasm(pe, data, start_rva, size):
 	s = section_of_rva(pe, start_rva)
 	off = s.PointerToRawData + (start_rva - s.VirtualAddress)
 	md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+	md.detail = True
 	base = pe.OPTIONAL_HEADER.ImageBase
 	return list(md.disasm(data[off:off + size], base + start_rva))
 
