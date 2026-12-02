@@ -17,6 +17,7 @@ namespace
 		volatile LONG64 cycles;
 		volatile LONG64 dtNanos;
 		bool hasDt;
+		bool capture;
 		Fn8 original;
 		uintptr_t rva;
 		wchar_t label[64];
@@ -25,6 +26,12 @@ namespace
 
 	const int kSlots = 8;
 	Slot g_slots[kSlots] = {};
+
+	// First-argument capture ring (rcx) for slots in capture mode.
+	const int kCaptureMax = 512;
+	uint64_t g_capture[kCaptureMax] = {};
+	volatile LONG g_captureCount = 0;
+	volatile LONG g_captureArmed = 0;
 	double g_cyclesPerMs = 0.0;
 
 	void Calibrate()
@@ -46,6 +53,18 @@ namespace
 	uint64_t Detour(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h)
 	{
 		// RDTSC and integer atomics only: XMM argument/return registers must stay untouched.
+		if (g_slots[N].capture && g_captureArmed != 0)
+		{
+			const LONG i = InterlockedIncrement(&g_captureCount) - 1;
+			if (i < kCaptureMax)
+			{
+				g_capture[i] = a;
+			}
+			else
+			{
+				g_captureArmed = 0;
+			}
+		}
 		const uint64_t start = __rdtsc();
 		const uint64_t result = g_slots[N].original(a, b, c, d, e, f, g, h);
 		InterlockedAdd64(&g_slots[N].cycles, static_cast<LONG64>(__rdtsc() - start));
@@ -76,7 +95,7 @@ namespace
 		reinterpret_cast<void*>(&Detour<5>), reinterpret_cast<void*>(&Detour<6>), reinterpret_cast<void*>(&Detour<7>) };
 }
 
-bool CallCount_Add(uintptr_t rva, const std::wstring& label, bool withDt)
+bool CallCount_Add(uintptr_t rva, const std::wstring& label, bool withDt, bool capture)
 {
 	if (g_cyclesPerMs == 0.0)
 	{
@@ -118,6 +137,7 @@ bool CallCount_Add(uintptr_t rva, const std::wstring& label, bool withDt)
 		slot.cycles = 0;
 		slot.dtNanos = 0;
 		slot.hasDt = withDt;
+		slot.capture = capture;
 		slot.used = true;
 		status = MH_EnableHook(target);
 		if (status != MH_OK)
@@ -154,5 +174,31 @@ void CallCount_Report(size_t frames, double wallMs)
 		Log(L"COUNT %ls calls=%lld frames=%zu per_frame=%.2f ms_per_frame=%.2f ms_per_call=%.3f", slot.label, calls, frames,
 			frames != 0 ? static_cast<double>(calls) / static_cast<double>(frames) : 0.0, frames != 0 ? ms / static_cast<double>(frames) : 0.0,
 			calls != 0 ? ms / static_cast<double>(calls) : 0.0);
+	}
+}
+
+void CallCount_CaptureArm()
+{
+	g_captureCount = 0;
+	g_captureArmed = 1;
+	Log(L"capture: armed (%d first-argument values)", kCaptureMax);
+}
+
+void CallCount_CaptureDump()
+{
+	const LONG n = g_captureCount < kCaptureMax ? g_captureCount : kCaptureMax;
+	wchar_t line[1024];
+	size_t used = 0;
+	line[0] = L'\0';
+	Log(L"capture: %ld values", n);
+	for (LONG i = 0; i < n; ++i)
+	{
+		used += static_cast<size_t>(_snwprintf_s(line + used, _countof(line) - used, _TRUNCATE, L"%llx ", static_cast<unsigned long long>(g_capture[i])));
+		if (used > 900 || i == n - 1)
+		{
+			Log(L"CAPTURE %ls", line);
+			used = 0;
+			line[0] = L'\0';
+		}
 	}
 }

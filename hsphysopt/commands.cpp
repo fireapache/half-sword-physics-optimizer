@@ -119,6 +119,23 @@ namespace
 			}
 			Profiler_Start(self, _wtoi(seconds.c_str()), SplitComma(rest));
 		}
+		else if (verb == L"capture")
+		{
+			const std::wstring action = TakeWord(rest);
+			if (action == L"arm")
+			{
+				CallCount_CaptureArm();
+			}
+			else if (action == L"dump")
+			{
+				CallCount_CaptureDump();
+			}
+			else
+			{
+				const std::wstring label = rest;
+				CallCount_Add(static_cast<uintptr_t>(wcstoull(action.c_str(), nullptr, 16)), label.empty() ? std::wstring(L"capture") : label, false, true);
+			}
+		}
 		else if (verb == L"count" || verb == L"countdt")
 		{
 			const std::wstring rvaText = TakeWord(rest);

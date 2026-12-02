@@ -55,10 +55,13 @@ def navigate_to_setup():
 				raise
 			time.sleep(2)
 	st = wait_state({"splash", "main_menu", "fight_setup"}, 180)
-	if st == "splash":
+	for _ in range(6):
+		if st != "splash":
+			break
 		time.sleep(1)
+		ctl("focus")
 		ctl("click", 640, 595)  # "I understand"
-		st = wait_state({"main_menu"}, 30)
+		st = wait_state({"main_menu"}, 6) or "splash"
 	if st == "main_menu":
 		time.sleep(1)
 		ctl("click", 648, 213)  # Play Free Mode

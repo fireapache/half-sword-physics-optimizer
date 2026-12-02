@@ -89,3 +89,23 @@ Per physics step (narrow phase counters, patched build):
 | p.aabbtree.DirtyElementMaxCellCapacity 256 | -3.0% +/- 3.5 |
 | p.aabbtree.DirtyElementGridCellSize 200 | 0.0% +/- 2.5 |
 | P.Chaos.SyncKinematicOnGameThread 0 (live and fresh fight) | no change (~700 updates/frame remain) |
+
+## Option 2 (armor collision filtering) - tested 2026-12-03: no gain
+Live fight dump (notes/dumps/cl2980-objdump-fight-*.txt): fighters are `Willie_BP_*`; body skeletal mesh
+`CharacterMesh0` objtype 16; armor collision = `CM_Armor_*` StaticMeshComponents objtype 20 (QueryAndPhysics):
+profile A (147) blocks 3,9-13,15,20,25,27; profile B (48) also blocks 0,5,14,16. Weapons objtype 14/28/5.
+Body base meshes `CM_Basemesh_*` share objtype 20.
+
+| test (4 knights, fresh fights) | manifolds/step | fps |
+|---|---|---|
+| baseline | 1530-1830 | 40.7 |
+| armor ignores 20 | 1470-1760 | 41.2 |
+| armor ignores 20+0 | 1540-1850 | 39.0 |
+| armor ignores ALL channels (mid-fight) | 2110 -> 2320 | 41.9 -> 40.2 |
+| weapons / sheath capsules ignore all | no drop | |
+| CharacterMesh0 ignores all (bodies fall through floor: proves collresp reaches physics) | 1923 -> 1042 | |
+
+Armor collision components do not take part in physics contacts (kinematic query shapes; hit traces use
+query channels 3/25/27). Body ragdolls are ~45% of contacts; the rest is not armor/weapons/sheaths.
+[ArmorCollision] stays Enabled=0. The armor cost on the game thread is the ~700 per-frame kinematic
+component moves (scene-query tree updates), not collision.
