@@ -439,13 +439,17 @@ namespace
 		if (!context.dumpDone && now >= context.dumpAtMs)
 		{
 			context.dumpDone = true;
-			OnGameThread(L"dump", [&context]() {
-				RunDump(context);
-				if (context.consoleOk && context.config.reapplyAfterDump && !Reapply(context.session))
-				{
-					context.consoleOk = false;
-				}
-			});
+			// The dump logs hundreds of lines (~1 s): keep it on the worker thread so the game never hitches.
+			RunDump(context);
+			if (context.consoleOk && context.config.reapplyAfterDump)
+			{
+				OnGameThread(L"reapply", [&context]() {
+					if (!Reapply(context.session))
+					{
+						context.consoleOk = false;
+					}
+				});
+			}
 		}
 
 		if (!context.gtApplied && context.consoleOk && GameThread_Ticking())
@@ -471,7 +475,7 @@ namespace
 			context.nextCommandMs = now + 250.0;
 			CommandHandlers handlers;
 			handlers.apply = [&context]() { OnGameThread(L"apply", [&context]() { RunApply(context); }); };
-			handlers.dump = [&context]() { OnGameThread(L"dump", [&context]() { RunDump(context); }); };
+			handlers.dump = [&context]() { RunDump(context); };
 			handlers.set = [&context](const std::wstring& name, const std::wstring& value) {
 				OnGameThread(L"set", [&context, name, value]() { RunSet(context, name, value); });
 			};
