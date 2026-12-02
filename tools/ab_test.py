@@ -1,15 +1,16 @@
-"""A/B test CVar sets inside one live benchmark fight (paired, alternating windows).
+"""A/B test CVar sets in live benchmark fights (paired, alternating windows), surviving player deaths.
 
-usage: python ab_test.py <label> --a "name=value;name=value" --b "name=value;..." [--pairs 5] [--window 4]
-       [--setup] [--exit]
-Precondition: game at the jester fight-setup screen (like bench_run.py). Each window: apply the set,
-settle 1 s, then measure frames via 'bench start/stop'. Prints per-window fps and the paired mean diff.
+usage: python ab_test.py <label> --a "name=value;..." --b "name=value;..." [--pairs 5] [--window 4]
+       [--setup] [--foes 4] [--exit] [--max-fights 6]
+Precondition: game at the jester fight-setup screen. Each window: apply the set, settle 1 s, measure with
+'bench start/stop'. A pair is only kept if both windows stayed in gameplay. When the player dies, the
+script dismisses the death screen, goes back to Battle Setup and starts a new fight (fresh physics solver).
+Leaves the session on the B settings.
 """
 import argparse
 import csv
 import os
 import statistics
-import subprocess
 import sys
 import threading
 import time
@@ -26,10 +27,45 @@ def apply(spec):
 		command(f"set {name.strip()} {value.strip()}")
 
 
-def last_rows(n):
+def bench_row(label):
 	with open(os.path.join(GAME, "HSPhysOpt_bench.csv")) as f:
-		rows = list(csv.DictReader(f))
-	return rows[-n:]
+		for r in reversed(list(csv.DictReader(f))):
+			if r["label"] == label:
+				return r
+	return None
+
+
+def to_setup():
+	"""From death / results / pause / gameplay back to the fight-setup screen."""
+	for _ in range(12):
+		st = screen_state.state()
+		if st == "fight_setup":
+			return True
+		run("gamectl.py", "focus")
+		if st == "death":
+			run("gamectl.py", "click", 640, 612)  # "Perish"
+		elif st == "results":
+			run("gamectl.py", "click", 640, 358)  # "Battle Setup"
+		elif st == "pause":
+			run("gamectl.py", "click", 640, 276)  # "Continue"
+		time.sleep(3)
+	return screen_state.state() == "fight_setup"
+
+
+def start_fight():
+	run("gamectl.py", "focus")
+	run("gamectl.py", "click", 948, 557)  # Random Battle
+	time.sleep(4)
+	t_end = time.time() + 60
+	while time.time() < t_end and (screen_state.state() != "other" or screen_state.scores()["dark"] > 0.5):
+		time.sleep(1)
+	time.sleep(3)
+	run("gamectl.py", "focus")
+	th = threading.Thread(target=hold_back, args=(4, threading.Event()))
+	th.start()
+	time.sleep(6)
+	th.join()
+	return screen_state.state() == "other"
 
 
 def main():
@@ -43,6 +79,7 @@ def main():
 	ap.add_argument("--foes", type=int, default=4)
 	ap.add_argument("--exit", action="store_true")
 	ap.add_argument("--maxfps", default="120")
+	ap.add_argument("--max-fights", type=int, default=6)
 	a = ap.parse_args()
 	run("gamectl.py", "focus")
 	if a.setup:
@@ -53,61 +90,62 @@ def main():
 	if screen_state.state() != "fight_setup":
 		sys.exit("not at fight setup: " + screen_state.state())
 	command(f"set t.MaxFPS {a.maxfps}")
-	apply(a.a)
-	run("gamectl.py", "click", 948, 557)
-	time.sleep(4)
-	t_end = time.time() + 60
-	while time.time() < t_end and (screen_state.state() != "other" or screen_state.scores()["dark"] > 0.5):
-		time.sleep(1)
-	time.sleep(3)
-	run("gamectl.py", "focus")
-	stop = threading.Event()
-	th = threading.Thread(target=hold_back, args=(4, stop))
-	th.start()
-	time.sleep(6)
-	th.join()
-	order = []
-	valid = []
-	for i in range(a.pairs):
-		for tag, spec in (("A", a.a), ("B", a.b)) if i % 2 == 0 else (("B", a.b), ("A", a.a)):
-			apply(spec)
-			time.sleep(1.0)
-			command(f"bench start {a.label}_{tag}{i}")
-			time.sleep(a.window)
-			command("bench stop")
-			order.append(tag)
-			st = screen_state.state()
-			valid.append(st == "other")
-			if st != "other":
-				print(f"WARNING: window {tag}{i} ended on screen '{st}' -> excluded")
+	pairs = []
+	window_index = 0
+	fights = 0
+	while len(pairs) < a.pairs and fights < a.max_fights:
+		fights += 1
+		apply(a.a)
+		if not start_fight():
+			print(f"fight {fights}: did not reach gameplay ({screen_state.state()})")
+			to_setup()
+			continue
+		print(f"fight {fights} started")
+		while len(pairs) < a.pairs:
+			order = (("A", a.a), ("B", a.b)) if window_index % 2 == 0 else (("B", a.b), ("A", a.a))
+			result = {}
+			ok = True
+			for tag, spec in order:
+				apply(spec)
+				time.sleep(1.0)
+				label = f"{a.label}_{tag}{window_index}"
+				command(f"bench start {label}")
+				time.sleep(a.window)
+				command("bench stop")
+				st = screen_state.state()
+				if st != "other":
+					ok = False
+					print(f"  window {label} ended on '{st}' -> pair dropped")
+					break
+				result[tag] = float(bench_row(label)["avg_fps"])
+			window_index += 1
+			if not ok:
+				break
+			pairs.append((result["A"], result["B"]))
+			print(f"  pair {len(pairs)}: A {result['A']:6.2f} fps   B {result['B']:6.2f} fps")
+		if len(pairs) < a.pairs:
+			to_setup()
 	shot(f"{a.label}_end.png")
-	rows = last_rows(len(order))
-	for r, t, ok in zip(rows, order, valid):
-		print(f"  {t} {r['label']:24s} fps={float(r['avg_fps']):6.2f} avg_ms={float(r['avg_ms']):7.2f}{'' if ok else '  (excluded)'}")
-	# pair windows by index (A_i with B_i), keep pairs where both windows are valid
-	byname = {r["label"]: (float(r["avg_fps"]), ok) for r, ok in zip(rows, valid)}
-	fa, fb = [], []
-	for i in range(a.pairs):
-		ra = byname.get(f"{a.label}_A{i}")
-		rb = byname.get(f"{a.label}_B{i}")
-		if ra and rb and ra[1] and rb[1]:
-			fa.append(ra[0])
-			fb.append(rb[0])
-	if not fa:
+	if not pairs:
 		print("no valid pairs")
 		return
-	diffs = [b / x - 1.0 for x, b in zip(fa, fb)]
-	print(f"A mean {statistics.mean(fa):.2f} fps   B mean {statistics.mean(fb):.2f} fps   "
+	fa = [p[0] for p in pairs]
+	fb = [p[1] for p in pairs]
+	diffs = [b / x - 1.0 for x, b in pairs]
+	print(f"{len(pairs)} pairs over {fights} fight(s): A mean {statistics.mean(fa):.2f} fps   B mean {statistics.mean(fb):.2f} fps   "
 		f"B vs A {100 * statistics.mean(diffs):+.1f}% (paired, sd {100 * (statistics.stdev(diffs) if len(diffs) > 1 else 0):.1f}%)")
-	apply(a.a)
+	apply(a.b)
 	if a.exit:
-		run("gamectl.py", "focus")
-		pydirectinput.press("esc")
-		time.sleep(1.0)
-		run("gamectl.py", "click", 640, 390)  # Quit
-		time.sleep(1.0)
-		run("gamectl.py", "click", 745, 494)  # "To Menu" (NOT "To Desktop" at 545,494)
-		time.sleep(10)
+		if screen_state.state() == "other":
+			run("gamectl.py", "focus")
+			pydirectinput.press("esc")
+			time.sleep(1.0)
+			run("gamectl.py", "click", 640, 390)  # Quit
+			time.sleep(1.0)
+			run("gamectl.py", "click", 745, 494)  # "To Menu" (NOT "To Desktop" at 545,494)
+			time.sleep(10)
+		else:
+			to_setup()
 
 
 if __name__ == "__main__":

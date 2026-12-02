@@ -69,6 +69,94 @@ namespace
 		return count;
 	}
 
+	// Solver constructor: mov eax, [rip+CVarGlobal] ; mov [rbx+0x258], eax  (copies p.AsyncPhysicsBlockMode)
+	const Pattern kBlockModeCopy = { "blockmode_cvar_global",
+		{ 0x8B, 0x05, -1, -1, -1, -1, 0x89, 0x83, 0x58, 0x02, 0x00, 0x00 }, 12, 2 };
+
+	bool WriteBytes(uint8_t* address, const uint8_t* bytes, size_t count)
+	{
+		DWORD oldProtect = 0;
+		if (!VirtualProtect(address, count, PAGE_EXECUTE_READWRITE, &oldProtect))
+		{
+			return false;
+		}
+		memcpy(address, bytes, count);
+		VirtualProtect(address, count, oldProtect, &oldProtect);
+		FlushInstructionCache(GetCurrentProcess(), address, count);
+		return true;
+	}
+
+	// The dispatch function reads the per-solver copy of AsyncPhysicsBlockMode (solver+0x258) at three
+	// sites; something resets that copy for solvers created after startup, so new fights fell back to
+	// blocking mode. Rewrites each `cmp dword [r13+0x258], imm8` (8 bytes) to
+	// `cmp dword [rip->p.AsyncPhysicsBlockMode], imm8 ; nop` so every solver follows the CVar live.
+	void PatchBlockModeReads(uint8_t* text, size_t size, uint8_t* capSite, uintptr_t base)
+	{
+		uint8_t* copySite = nullptr;
+		const int copies = Find(kBlockModeCopy, text, size, copySite);
+		if (copies != 1)
+		{
+			Log(L"patch blockmode_from_cvar: CVar global pattern has %d matches (need 1), skipped", copies);
+			return;
+		}
+		int32_t disp = 0;
+		memcpy(&disp, copySite + 2, 4);
+		uint8_t* cvarGlobal = copySite + 6 + disp;
+
+		const uint8_t cmpPrefix[7] = { 0x41, 0x83, 0xBD, 0x58, 0x02, 0x00, 0x00 };
+		uint8_t* lo = capSite - 0x400;
+		uint8_t* hi = capSite + 0x1000;
+		if (lo < text)
+		{
+			lo = text;
+		}
+		if (hi > text + size - 8)
+		{
+			hi = text + size - 8;
+		}
+		uint8_t* sites[8] = {};
+		int count = 0;
+		for (uint8_t* p = lo; p < hi; ++p)
+		{
+			if (memcmp(p, cmpPrefix, sizeof(cmpPrefix)) == 0 && (p[7] == 1 || p[7] == 2) && p[8] == 0x75)
+			{
+				if (count < 8)
+				{
+					sites[count] = p;
+				}
+				++count;
+			}
+		}
+		if (count != 3)
+		{
+			Log(L"patch blockmode_from_cvar: found %d compare sites (need 3), skipped", count);
+			return;
+		}
+		for (int i = 0; i < count; ++i)
+		{
+			uint8_t* site = sites[i];
+			const int64_t rel = cvarGlobal - (site + 7);
+			if (rel > INT32_MAX || rel < INT32_MIN)
+			{
+				Log(L"patch blockmode_from_cvar: displacement out of range, skipped");
+				return;
+			}
+			const int32_t newDisp = static_cast<int32_t>(rel);
+			uint8_t bytes[8] = { 0x83, 0x3D, 0, 0, 0, 0, site[7], 0x90 };
+			memcpy(bytes + 2, &newDisp, 4);
+			if (!WriteBytes(site, bytes, sizeof(bytes)))
+			{
+				Log(L"patch blockmode_from_cvar: VirtualProtect failed at site %d", i);
+				return;
+			}
+		}
+		Log(L"patch blockmode_from_cvar: 3 reads now use p.AsyncPhysicsBlockMode (global rva 0x%llx; sites 0x%llx 0x%llx 0x%llx)",
+			static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cvarGlobal) - base),
+			static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(sites[0]) - base),
+			static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(sites[1]) - base),
+			static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(sites[2]) - base));
+	}
+
 	bool WriteByte(uint8_t* address, uint8_t value)
 	{
 		DWORD oldProtect = 0;
@@ -119,4 +207,5 @@ void Patches_Apply(HMODULE self, int inFlightSteps)
 	}
 	Log(L"patch %hs: in-flight step cap 3 -> %d at rva 0x%llx (%llu ms scan)", kInFlightCap.name, inFlightSteps,
 		static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(immediate) - base), GetTickCount64() - t0);
+	PatchBlockModeReads(text, size, site, base);
 }

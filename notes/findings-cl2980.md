@@ -43,6 +43,22 @@ time is subtracted up front; with `AsyncPhysicsBlockMode==2` it then clamps NumS
 Simulated/wall time with the patch: 0.94-0.98 (stock 0.95-1.00). Same fixed physics step and solver work;
 the game thread no longer waits for each step (physics may queue up to 8 steps ahead).
 
+## Root cause of "fresh fights stay slow" (fixed)
+FConsoleVariableRef only writes its backing global (what engine code reads) when Set runs on the GAME
+THREAD; from our worker thread only the shadow value and OnChanged delegates were updated. The
+AsyncPhysicsBlockMode delegate wrote the live solvers' copy (solver+0x258), so mid-fight toggles worked,
+but every new solver copied the stale global (0). Fix: HSPhysOpt hooks UGameEngine::Tick (found via the
+"UGameEngine::Tick.ViewportClosed" string) and runs all CVar work on the game thread; plus a patch makes
+the three dispatch reads use the CVar global directly. Earlier "no effect" CVar experiments (e.g.
+UseGJK2) were done with the broken off-thread set and must be redone.
+
+| 4 knights + player, Carnage, fresh fight, final build | fps | sim/wall |
+|---|---|---|
+| PhysOpt | 58.2 / 59.5 (5 s windows), p99 20-22 ms | 1.000 |
+| same fight A/B: stock mode 0 vs PhysOpt | 29.4 vs 54.5 (+86%) | |
+
+Physics dt follows the frame time (~frame/ceil(frame/5ms)): 4.2 ms at 60 fps, 4.85 ms at 20 fps, same rule as stock.
+
 ## Tooling facts
 - `t.MaxFPS` is set by the game at Console priority (frame-rate option); HSPhysOpt falls back to it.
 - `TaskGraph.NumForegroundWorkers` CVar is ignored; `-foregroundworkers=N` works (ExtraCommandLine).

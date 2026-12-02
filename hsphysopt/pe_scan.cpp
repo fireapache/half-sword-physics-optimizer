@@ -262,3 +262,49 @@ void Pe_CollectCVarNames(const ImageView& image, const std::vector<std::wstring>
 		}
 	}
 }
+
+uint32_t Pe_FindFunctionByString(const ImageView& image, const wchar_t* text)
+{
+	const uint32_t stringRva = FindWideString(image, text);
+	if (stringRva == 0)
+	{
+		return 0;
+	}
+	for (uint16_t s = 0; s < image.sectionCount; ++s)
+	{
+		const uint8_t* code = nullptr;
+		uint32_t length = 0;
+		if (!IsExecutable(image.sections[s]) || !SectionSpan(image, image.sections[s], code, length) || length < 8)
+		{
+			continue;
+		}
+		const uint32_t sectionRva = image.sections[s].VirtualAddress;
+		for (uint32_t i = 0; i + 7 <= length; ++i)
+		{
+			if ((code[i] != 0x48 && code[i] != 0x4C) || !IsRipLea(code + i))
+			{
+				continue;
+			}
+			int32_t displacement = 0;
+			memcpy(&displacement, code + i + 3, sizeof(displacement));
+			if (static_cast<int64_t>(sectionRva) + i + 7 + displacement != static_cast<int64_t>(stringRva))
+			{
+				continue;
+			}
+			const RUNTIME_FUNCTION* function = FindFunction(image, sectionRva + i);
+			// follow UNW_FLAG_CHAININFO back to the primary (hookable) entry
+			for (int depth = 0; function != nullptr && depth < 16; ++depth)
+			{
+				const uint8_t* unwind = image.base + function->UnwindData;
+				const uint8_t flags = unwind[0] >> 3;
+				if ((flags & 0x4) == 0)
+				{
+					return function->BeginAddress;
+				}
+				const uint8_t codes = unwind[2];
+				function = reinterpret_cast<const RUNTIME_FUNCTION*>(unwind + 4 + ((codes + 1) & ~1) * 2);
+			}
+		}
+	}
+	return 0;
+}

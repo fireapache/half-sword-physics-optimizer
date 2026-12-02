@@ -1,7 +1,7 @@
 """Recognise game screens with colour heuristics on a 320x180 thumbnail (no stored game imagery).
 
 python screen_state.py          -> prints the detected state and the raw scores
-States: splash, main_menu, fight_setup, pause, results, other
+States: splash, main_menu, fight_setup, pause, results, death, other
 """
 import sys
 
@@ -37,11 +37,14 @@ def scores(img=None):
 		"pause_parch": frac(img[25:140, 115:205], is_parchment),
 		"results_btns": frac(img[55:125, 130:190], is_parchment),
 		"dark": float((img.sum(axis=2) < 60).mean()),
+		"death_red": frac(img[132:162, 125:195], is_red),
 	}
 
 
 def state(s=None):
 	s = scores() if s is None else s
+	if s["death_red"] > 0.03 and s["dark"] > 0.6:
+		return "death"
 	if s["splash_red"] > 0.12 and s["splash_button"] > 0.2:
 		return "splash"
 	if s["menu_free"] > 0.3 and s["menu_prog"] > 0.3 and s["dark"] > 0.5:

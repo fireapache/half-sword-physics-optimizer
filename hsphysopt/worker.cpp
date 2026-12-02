@@ -2,6 +2,9 @@
 
 #include "cmdline.h"
 #include "patches.h"
+#include "gamethread.h"
+
+#include <functional>
 
 #include <math.h>
 
@@ -300,6 +303,7 @@ namespace
 
 	struct Context
 	{
+		bool gtApplied = false;
 		HMODULE self = nullptr;
 		ImageView image;
 		Config config;
@@ -315,6 +319,21 @@ namespace
 	bool SameStamp(const FILETIME& a, const FILETIME& b)
 	{
 		return a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime;
+	}
+
+	// CVar refs (the globals engine code reads) are only written when Set runs on the game thread, so all
+	// console work goes through the UGameEngine::Tick hook once the engine ticks; before that it runs here.
+	void OnGameThread(const wchar_t* what, const std::function<void()>& fn)
+	{
+		if (GameThread_Ticking())
+		{
+			if (!GameThread_Run(fn, 5000))
+			{
+				Log(L"gamethread: '%ls' timed out (still queued for a later tick)", what);
+			}
+			return;
+		}
+		fn();
 	}
 
 	void RunApply(Context& context)
@@ -410,7 +429,7 @@ namespace
 				Log(L"WARNING: CVar not registered: %ls", entry.name.c_str());
 			}
 		}
-		RunApply(context);
+		OnGameThread(L"reload apply", [&context]() { RunApply(context); });
 	}
 
 	void Tick(Context& context)
@@ -420,11 +439,20 @@ namespace
 		if (!context.dumpDone && now >= context.dumpAtMs)
 		{
 			context.dumpDone = true;
-			RunDump(context);
-			if (context.consoleOk && context.config.reapplyAfterDump && !Reapply(context.session))
-			{
-				context.consoleOk = false;
-			}
+			OnGameThread(L"dump", [&context]() {
+				RunDump(context);
+				if (context.consoleOk && context.config.reapplyAfterDump && !Reapply(context.session))
+				{
+					context.consoleOk = false;
+				}
+			});
+		}
+
+		if (!context.gtApplied && context.consoleOk && GameThread_Ticking())
+		{
+			context.gtApplied = true;
+			Log(L"gamethread: engine ticking, re-applying ini CVars on the game thread");
+			OnGameThread(L"initial apply", [&context]() { RunApply(context); });
 		}
 
 		if (now >= context.nextIniMs)
@@ -442,9 +470,11 @@ namespace
 		{
 			context.nextCommandMs = now + 250.0;
 			CommandHandlers handlers;
-			handlers.apply = [&context]() { RunApply(context); };
-			handlers.dump = [&context]() { RunDump(context); };
-			handlers.set = [&context](const std::wstring& name, const std::wstring& value) { RunSet(context, name, value); };
+			handlers.apply = [&context]() { OnGameThread(L"apply", [&context]() { RunApply(context); }); };
+			handlers.dump = [&context]() { OnGameThread(L"dump", [&context]() { RunDump(context); }); };
+			handlers.set = [&context](const std::wstring& name, const std::wstring& value) {
+				OnGameThread(L"set", [&context, name, value]() { RunSet(context, name, value); });
+			};
 			Commands_Poll(context.self, handlers);
 		}
 
@@ -508,6 +538,7 @@ namespace
 			static_cast<unsigned>(image.sectionCount));
 		Log(L"%ls", Cmdline_Status());
 		Patches_Apply(context.self, config.asyncInFlightSteps);
+		GameThread_Install(image);
 		Log(L"enabled=%d dumpDelay=%ds reapply=%d fpsReport=%ds cvars=%zu prefixes=%zu", config.enabled ? 1 : 0, config.dumpDelaySeconds,
 			config.reapplyAfterDump ? 1 : 0, config.fpsReportSeconds, config.cvars.size(), config.dumpPrefixes.size());
 		if (!config.enabled)

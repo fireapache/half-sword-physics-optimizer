@@ -38,3 +38,6 @@ bool Pe_FindSingleton(const ImageView& image, const wchar_t* cvarName, Singleton
 
 // Collects NUL-terminated UTF-16 identifiers in .rdata that start with one of the prefixes.
 void Pe_CollectCVarNames(const ImageView& image, const std::vector<std::wstring>& prefixes, NameSet& names);
+
+// RVA of the (primary) function that references the UTF-16 string `text` via a rip-relative lea; 0 if none.
+uint32_t Pe_FindFunctionByString(const ImageView& image, const wchar_t* text);
