@@ -28,6 +28,21 @@ Scene: Free Mode -> Fight: N Knight foes + Carnage, player backing off (see benc
 | `p.AsyncPhysicsBlockMode=2` | 46-56 fps BUT simulated/wall time 0.64 (slow motion) | REJECTED (breaks playability) |
 | `p.AsyncPhysicsBlockMode=1` | 16-19 fps | no gain |
 
+## The fix: physics pipelining without dropping time (2026-12-02)
+`FPhysicsSolverBase::AdvanceAndDispatch_External` (`0x1e8dd10`): NumSteps = floor(Accumulated / AsyncDt) and the
+time is subtracted up front; with `AsyncPhysicsBlockMode==2` it then clamps NumSteps to `3 - InFlight`
+(`mov ecx,3` at `0x1e8de26`) and the clamped time is lost -> slow motion. Patch: cap 3 -> 8
+(signature `F0 41 0F B1 9D ?? ?? 00 00 B9 03 00 00 00 2B C8 44 3B C1 44 0F 4F C1`, imm at +10) together with
+`p.AsyncPhysicsBlockMode=2` at startup.
+
+| 4 knights + player, Carnage, paired A/B in one fight | fps (5 windows) | mean |
+|---|---|---|
+| stock (mode 0) | 12.3 10.7 12.9 11.3 13.9 | 12.2 |
+| PhysOpt (mode 2 + cap 8) | 38.5 42.3 41.8 41.1 43.2 | 41.4 (+241%) |
+
+Simulated/wall time with the patch: 0.94-0.98 (stock 0.95-1.00). Same fixed physics step and solver work;
+the game thread no longer waits for each step (physics may queue up to 8 steps ahead).
+
 ## Tooling facts
 - `t.MaxFPS` is set by the game at Console priority (frame-rate option); HSPhysOpt falls back to it.
 - `TaskGraph.NumForegroundWorkers` CVar is ignored; `-foregroundworkers=N` works (ExtraCommandLine).

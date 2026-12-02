@@ -1,6 +1,7 @@
 #include "worker.h"
 
 #include "cmdline.h"
+#include "patches.h"
 
 #include <math.h>
 
@@ -506,6 +507,7 @@ namespace
 		Log(L"host module base %p, image size 0x%x (%u bytes), %u sections", static_cast<const void*>(image.base), image.size, image.size,
 			static_cast<unsigned>(image.sectionCount));
 		Log(L"%ls", Cmdline_Status());
+		Patches_Apply(context.self, config.asyncInFlightSteps);
 		Log(L"enabled=%d dumpDelay=%ds reapply=%d fpsReport=%ds cvars=%zu prefixes=%zu", config.enabled ? 1 : 0, config.dumpDelaySeconds,
 			config.reapplyAfterDump ? 1 : 0, config.fpsReportSeconds, config.cvars.size(), config.dumpPrefixes.size());
 		if (!config.enabled)

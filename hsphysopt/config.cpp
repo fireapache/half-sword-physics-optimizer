@@ -110,6 +110,7 @@ Config Config_Load(HMODULE self)
 	config.dumpDelaySeconds = static_cast<int>(GetPrivateProfileIntW(L"General", L"DumpDelaySeconds", 25, path.c_str()));
 	config.reapplyAfterDump = GetPrivateProfileIntW(L"General", L"ReapplyAfterDump", 1, path.c_str()) != 0;
 	config.fpsReportSeconds = static_cast<int>(GetPrivateProfileIntW(L"General", L"FpsReportSeconds", 10, path.c_str()));
+	config.asyncInFlightSteps = static_cast<int>(GetPrivateProfileIntW(L"General", L"AsyncInFlightSteps", 8, path.c_str()));
 
 	wchar_t prefixes[1024] = {};
 	GetPrivateProfileStringW(L"General", L"DumpPrefixes", L"p.,t.MaxFPS", prefixes, static_cast<DWORD>(_countof(prefixes)), path.c_str());

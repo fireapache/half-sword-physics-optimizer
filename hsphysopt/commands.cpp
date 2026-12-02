@@ -1,6 +1,7 @@
 #include "commands.h"
 
 #include "callcount.h"
+#include "poke.h"
 
 #include "bench.h"
 #include "log.h"
@@ -125,6 +126,18 @@ namespace
 				return;
 			}
 			CallCount_Add(static_cast<uintptr_t>(wcstoull(rvaText.c_str(), nullptr, 16)), rest, verb == L"countdt");
+		}
+		else if (verb == L"poke")
+		{
+			const std::wstring rvaText = TakeWord(rest);
+			const std::wstring expected = TakeWord(rest);
+			const std::wstring replacement = TakeWord(rest);
+			if (rvaText.empty() || expected.empty() || replacement.empty())
+			{
+				Log(L"command: usage: poke <rva-hex> <expected-hex> <new-hex>   (hex without spaces)");
+				return;
+			}
+			Poke_Apply(static_cast<uintptr_t>(wcstoull(rvaText.c_str(), nullptr, 16)), expected, replacement);
 		}
 		else if (verb == L"apply")
 		{
