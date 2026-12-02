@@ -45,7 +45,7 @@ def state(s=None):
 	s = scores() if s is None else s
 	if s["death_red"] > 0.03 and s["dark"] > 0.6:
 		return "death"
-	if s["splash_red"] > 0.12 and s["splash_button"] > 0.2:
+	if s["splash_red"] > 0.12 and s["dark"] > 0.6:
 		return "splash"
 	if s["menu_free"] > 0.3 and s["menu_prog"] > 0.3 and s["dark"] > 0.5:
 		return "main_menu"

@@ -20,15 +20,19 @@ def main():
 	ap.add_argument("--seconds", type=float, default=15)
 	ap.add_argument("--foes", type=int, default=4)
 	ap.add_argument("--setup", action="store_true")
+	ap.add_argument("--tier", choices=["knight", "beggar"], default="knight")
 	ap.add_argument("--max-attempts", type=int, default=8)
 	a = ap.parse_args()
 	run("gamectl.py", "focus")
 	if a.setup:
 		run("drag.py", 848, 161, 848 + (a.foes - 1) * 26)
-		run("drag.py", 855, 196, 1095)
+		if a.tier == "knight":
+			run("drag.py", 855, 196, 1095)
+		else:
+			run("gamectl.py", "click", 852, 196)  # track click moves the knob to Beggar
 		run("gamectl.py", "click", 880, 406)
 		time.sleep(0.5)
-	if screen_state.state() != "fight_setup":
+	if screen_state.state() != "fight_setup" and not to_setup():
 		sys.exit("not at fight setup: " + screen_state.state())
 	command("set t.MaxFPS 120")
 	results = []

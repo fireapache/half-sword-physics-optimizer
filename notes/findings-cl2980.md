@@ -63,3 +63,29 @@ Physics dt follows the frame time (~frame/ceil(frame/5ms)): 4.2 ms at 60 fps, 4.
 - `t.MaxFPS` is set by the game at Console priority (frame-rate option); HSPhysOpt falls back to it.
 - `TaskGraph.NumForegroundWorkers` CVar is ignored; `-foregroundworkers=N` works (ExtraCommandLine).
 - Solver constructor `0x1e8d250` copies `p.AsyncPhysicsBlockMode` into solver field +0x258.
+
+## Armor / data investigation (2026-12-03)
+Pak index is AES-encrypted; assets were NOT extracted (no key extraction). Measured at runtime instead.
+
+Per physics step (narrow phase counters, patched build):
+| scene | shape-pair calls | convex manifolds | step ms | fps |
+|---|---|---|---|---|
+| 4 Beggars + player | 704 | 54 | 1.4 | 59-65 |
+| 4 Knights + player | 5,344 | 1,923 | 2.8-2.9 | 39-43 |
+| 1 lone Knight walking | ~29 | 0 | 0.54 | ~100 |
+
+- Not tri-mesh "complex collision" (UseConvexTriMesh path ~1% of worker time); cost is the count of convex
+  shape pairs. Armor does NOT collide with its own wearer (lone knight: 0 manifolds); contacts come from
+  armored bodies touching each other and the ground.
+- Physics now has headroom (pipelined); the game thread is the limit. Knights vs Beggars GT: 24.2 vs
+  15.1 ms/frame. Extra: ~4.2 ms kinematic/attached body moves -> game-thread scene-query AABB tree updates
+  (~700 element updates/frame, ~7 us each, 45% via deferred kinematic updates at StartPhysics),
+  ~3.5 ms Blueprint VM, physics push. Hit events only ~0.9 ms/frame (78 dispatches/frame).
+
+| experiment (4 knights, paired A/B) | result |
+|---|---|
+| p.Chaos.Collision.MaxManifoldPoints 4 (vs -1) | +4.6% +/- 2.5 (changes contact detail slightly) |
+| p.aabbtree.DynamicTreeBoundingBoxPadding 15 | +1.2% +/- 1.4 |
+| p.aabbtree.DirtyElementMaxCellCapacity 256 | -3.0% +/- 3.5 |
+| p.aabbtree.DirtyElementGridCellSize 200 | 0.0% +/- 2.5 |
+| P.Chaos.SyncKinematicOnGameThread 0 (live and fresh fight) | no change (~700 updates/frame remain) |

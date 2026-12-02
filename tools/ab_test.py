@@ -48,6 +48,18 @@ def to_setup():
 			run("gamectl.py", "click", 640, 358)  # "Battle Setup"
 		elif st == "pause":
 			run("gamectl.py", "click", 640, 276)  # "Continue"
+		elif st == "other":
+			# live gameplay (or tavern): pause menu -> Quit -> To Menu, then navigate back to the jester
+			pydirectinput.press("esc")
+			time.sleep(1.0)
+			if screen_state.state() == "pause":
+				run("gamectl.py", "click", 640, 390)  # Quit
+				time.sleep(1.0)
+				run("gamectl.py", "click", 745, 494)  # "To Menu" (NOT "To Desktop" at 545,494)
+				time.sleep(8)
+		elif st in ("main_menu", "splash"):
+			import relaunch
+			relaunch.navigate_to_setup()
 		time.sleep(3)
 	return screen_state.state() == "fight_setup"
 
@@ -87,7 +99,7 @@ def main():
 		run("drag.py", 855, 196, 1095)
 		run("gamectl.py", "click", 880, 406)
 		time.sleep(0.5)
-	if screen_state.state() != "fight_setup":
+	if screen_state.state() != "fight_setup" and not to_setup():
 		sys.exit("not at fight setup: " + screen_state.state())
 	command(f"set t.MaxFPS {a.maxfps}")
 	pairs = []
