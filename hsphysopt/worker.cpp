@@ -1,7 +1,10 @@
 #include "worker.h"
 
+#include "bench.h"
+#include "commands.h"
 #include "config.h"
 #include "console.h"
+#include "frametime.h"
 #include "log.h"
 #include "pe_scan.h"
 
@@ -256,63 +259,238 @@ namespace
 		return true;
 	}
 
-	void RunSession(HMODULE self)
+	struct Context
 	{
-		Log_Open(self);
-		const Config config = Config_Load(self);
-
-		HMODULE host = GetModuleHandleW(nullptr);
+		HMODULE self = nullptr;
 		ImageView image;
-		if (!Pe_Open(host, image))
+		Config config;
+		Session session;
+		bool consoleOk = false;
+		bool dumpDone = false;
+		double dumpAtMs = 0.0;
+		FILETIME iniStamp = {};
+		double nextIniMs = 0.0;
+		double nextCommandMs = 0.0;
+	};
+
+	bool SameStamp(const FILETIME& a, const FILETIME& b)
+	{
+		return a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime;
+	}
+
+	void RunApply(Context& context)
+	{
+		if (!context.consoleOk)
 		{
-			Log(L"ERROR: host image headers invalid");
+			Log(L"console unavailable, cannot apply");
 			return;
 		}
-		Log(L"host module base %p, image size 0x%x (%u bytes), %u sections", static_cast<const void*>(image.base), image.size, image.size,
-			static_cast<unsigned>(image.sectionCount));
-		Log(L"enabled=%d dumpDelay=%ds reapply=%d cvars=%zu prefixes=%zu", config.enabled ? 1 : 0, config.dumpDelaySeconds,
-			config.reapplyAfterDump ? 1 : 0, config.cvars.size(), config.dumpPrefixes.size());
-		if (!config.enabled)
+		if (!ApplyAll(context.session))
 		{
-			Log(L"disabled by ini, exiting worker");
+			context.consoleOk = false;
+		}
+	}
+
+	void RunDump(Context& context)
+	{
+		if (!context.consoleOk)
+		{
+			Log(L"console unavailable, cannot dump");
 			return;
+		}
+		if (!Dump(context.session, context.image, context.config))
+		{
+			context.consoleOk = false;
+		}
+	}
+
+	void RunSet(Context& context, const std::wstring& name, const std::wstring& value)
+	{
+		if (!context.consoleOk)
+		{
+			Log(L"console unavailable, cannot set '%ls'", name.c_str());
+			return;
+		}
+		void* variable = nullptr;
+		if (!TryFind(context.session, name.c_str(), &variable))
+		{
+			Log(L"ERROR: exception while looking up '%ls'", name.c_str());
+			context.consoleOk = false;
+			return;
+		}
+		if (variable == nullptr)
+		{
+			Log(L"set: CVar not registered: %ls", name.c_str());
+			return;
+		}
+		std::wstring before;
+		std::wstring after;
+		const wchar_t* typeName = L"";
+		if (!ReadFormatted(variable, before, typeName) || !Console_Set(variable, value.c_str()) || !ReadFormatted(variable, after, typeName))
+		{
+			Log(L"ERROR: exception while setting '%ls'", name.c_str());
+			context.consoleOk = false;
+			return;
+		}
+		Log(L"%ls: %ls -> %ls (requested %ls, %ls)", name.c_str(), before.c_str(), after.c_str(), value.c_str(), typeName);
+	}
+
+	void ReloadIni(Context& context)
+	{
+		Config fresh = Config_Load(context.self);
+		Log(L"ini changed, reloading: %zu CVars", fresh.cvars.size());
+		context.session.entries.clear();
+		for (const auto& pair : fresh.cvars)
+		{
+			Entry entry;
+			entry.name = pair.first;
+			entry.value = pair.second;
+			context.session.entries.push_back(entry);
+		}
+		if (!context.consoleOk)
+		{
+			for (const Entry& entry : context.session.entries)
+			{
+				Log(L"  parsed %ls=%ls", entry.name.c_str(), entry.value.c_str());
+			}
+			Log(L"console unavailable, nothing applied");
+			return;
+		}
+		for (Entry& entry : context.session.entries)
+		{
+			if (!TryFind(context.session, entry.name.c_str(), &entry.variable))
+			{
+				Log(L"ERROR: exception while looking up '%ls'", entry.name.c_str());
+				context.consoleOk = false;
+				return;
+			}
+			if (entry.variable == nullptr)
+			{
+				Log(L"WARNING: CVar not registered: %ls", entry.name.c_str());
+			}
+		}
+		RunApply(context);
+	}
+
+	void Tick(Context& context)
+	{
+		const double now = Log_ElapsedMs();
+
+		if (!context.dumpDone && now >= context.dumpAtMs)
+		{
+			context.dumpDone = true;
+			RunDump(context);
+			if (context.consoleOk && context.config.reapplyAfterDump && !Reapply(context.session))
+			{
+				context.consoleOk = false;
+			}
 		}
 
+		if (now >= context.nextIniMs)
+		{
+			context.nextIniMs = now + 500.0;
+			FILETIME stamp;
+			if (Config_Stamp(context.self, &stamp) && !SameStamp(stamp, context.iniStamp))
+			{
+				context.iniStamp = stamp;
+				ReloadIni(context);
+			}
+		}
+
+		if (now >= context.nextCommandMs)
+		{
+			context.nextCommandMs = now + 250.0;
+			CommandHandlers handlers;
+			handlers.apply = [&context]() { RunApply(context); };
+			handlers.dump = [&context]() { RunDump(context); };
+			handlers.set = [&context](const std::wstring& name, const std::wstring& value) { RunSet(context, name, value); };
+			Commands_Poll(context.self, handlers);
+		}
+
+		Bench_Tick();
+		FrameTime_Poll();
+	}
+
+	// A fault in one tick is logged and the loop carries on.
+	void TickGuarded(Context& context)
+	{
+		__try
+		{
+			Tick(context);
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			Log(L"ERROR: unhandled exception 0x%08lx in worker tick", GetExceptionCode());
+		}
+	}
+
+	// Locates the console manager and applies the ini; leaves consoleOk false on any failure.
+	void SetUpConsole(Context& context)
+	{
 		SingletonInfo info;
-		Session session;
-		if (!FindSingleton(image, info, session.anchor))
+		Session& session = context.session;
+		if (!FindSingleton(context.image, info, session.anchor))
 		{
 			Log(L"singleton not found");
 			return;
 		}
 		Log(L"singleton: string rva 0x%x, reference rva 0x%x, function rva 0x%x, singleton global rva 0x%x", info.stringRva, info.refRva,
 			info.functionRva, info.singletonRva);
-		session.slot = reinterpret_cast<void* const*>(image.base + info.singletonRva);
+		session.slot = reinterpret_cast<void* const*>(context.image.base + info.singletonRva);
 
-		for (const auto& pair : config.cvars)
+		for (const auto& pair : context.config.cvars)
 		{
 			Entry entry;
 			entry.name = pair.first;
 			entry.value = pair.second;
 			session.entries.push_back(entry);
 		}
+		context.consoleOk = WaitForConsole(session) && ApplyAll(session);
+	}
 
-		if (!WaitForConsole(session) || !ApplyAll(session))
+	void RunSession(HMODULE self)
+	{
+		Log_Open(self);
+		Context context;
+		context.self = self;
+		context.config = Config_Load(self);
+		const Config& config = context.config;
+
+		HMODULE host = GetModuleHandleW(nullptr);
+		if (!Pe_Open(host, context.image))
 		{
+			Log(L"ERROR: host image headers invalid");
+			return;
+		}
+		const ImageView& image = context.image;
+		Log(L"host module base %p, image size 0x%x (%u bytes), %u sections", static_cast<const void*>(image.base), image.size, image.size,
+			static_cast<unsigned>(image.sectionCount));
+		Log(L"enabled=%d dumpDelay=%ds reapply=%d fpsReport=%ds cvars=%zu prefixes=%zu", config.enabled ? 1 : 0, config.dumpDelaySeconds,
+			config.reapplyAfterDump ? 1 : 0, config.fpsReportSeconds, config.cvars.size(), config.dumpPrefixes.size());
+		if (!config.enabled)
+		{
+			Log(L"disabled by ini, exiting worker");
 			return;
 		}
 
-		Log(L"sleeping %d s before dump", config.dumpDelaySeconds);
-		Sleep(static_cast<DWORD>(config.dumpDelaySeconds) * 1000);
-		if (!Dump(session, image, config))
+		Config_Stamp(self, &context.iniStamp);
+		SetUpConsole(context);
+
+		if (!FrameTime_Init(config.fpsReportSeconds))
 		{
-			return;
+			Log(L"continuing without frame timing");
 		}
-		if (config.reapplyAfterDump)
+
+		const double now = Log_ElapsedMs();
+		context.dumpAtMs = now + config.dumpDelaySeconds * 1000.0;
+		context.nextIniMs = now + 500.0;
+		context.nextCommandMs = now;
+		Log(L"worker loop running (dump in %d s, ini polled every 500 ms, commands every 250 ms)", config.dumpDelaySeconds);
+		for (;;)
 		{
-			Reapply(session);
+			TickGuarded(context);
+			Sleep(25);
 		}
-		Log(L"worker finished");
 	}
 
 	// Last-resort guard so a fault in scanning code can never take the game down.

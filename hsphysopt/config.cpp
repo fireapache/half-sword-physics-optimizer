@@ -12,9 +12,11 @@ namespace
 		"DumpDelaySeconds=25\r\n"
 		"DumpPrefixes=p.,t.MaxFPS\r\n"
 		"ReapplyAfterDump=1\r\n"
+		"FpsReportSeconds=10\r\n"
 		"\r\n"
 		"[CVars]\r\n"
-		"; name=value, applied in file order with SetBy=Code\r\n"
+		"; name=value, applied in file order with SetBy=Code.\r\n"
+		"; The file is polled every 500 ms: saving it re-applies every entry.\r\n"
 		"; p.Chaos.Solver.IslandGroups.MaxWorkers=4\r\n"
 		"; t.MaxFPS=144\r\n";
 
@@ -107,6 +109,7 @@ Config Config_Load(HMODULE self)
 	config.enabled = GetPrivateProfileIntW(L"General", L"Enabled", 1, path.c_str()) != 0;
 	config.dumpDelaySeconds = static_cast<int>(GetPrivateProfileIntW(L"General", L"DumpDelaySeconds", 25, path.c_str()));
 	config.reapplyAfterDump = GetPrivateProfileIntW(L"General", L"ReapplyAfterDump", 1, path.c_str()) != 0;
+	config.fpsReportSeconds = static_cast<int>(GetPrivateProfileIntW(L"General", L"FpsReportSeconds", 10, path.c_str()));
 
 	wchar_t prefixes[1024] = {};
 	GetPrivateProfileStringW(L"General", L"DumpPrefixes", L"p.,t.MaxFPS", prefixes, static_cast<DWORD>(_countof(prefixes)), path.c_str());
@@ -114,4 +117,16 @@ Config Config_Load(HMODULE self)
 
 	ParseCVars(path, config);
 	return config;
+}
+
+bool Config_Stamp(HMODULE self, FILETIME* stamp)
+{
+	const std::wstring path = SiblingPath(self, L"HSPhysOpt.ini");
+	WIN32_FILE_ATTRIBUTE_DATA data = {};
+	if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data))
+	{
+		return false;
+	}
+	*stamp = data.ftLastWriteTime;
+	return true;
 }
