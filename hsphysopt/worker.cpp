@@ -1,0 +1,336 @@
+#include "worker.h"
+
+#include "config.h"
+#include "console.h"
+#include "log.h"
+#include "pe_scan.h"
+
+#include <vector>
+
+namespace
+{
+	const DWORD kWaitTimeoutMs = 60000;
+
+	struct Anchor
+	{
+		const wchar_t* name;
+		CVarType expectedType;
+	};
+
+	const Anchor kAnchors[] = {
+		{ L"p.Chaos.Solver.IslandGroups.MaxWorkers", CVarType::Int },
+		{ L"p.Chaos.Solver.Iterations.Position", CVarType::Int },
+		{ L"t.MaxFPS", CVarType::Float },
+		{ L"r.VSync", CVarType::Int },
+	};
+
+	struct Entry
+	{
+		std::wstring name;
+		std::wstring value;
+		void* variable = nullptr;
+		std::wstring applied;
+	};
+
+	struct Session
+	{
+		void* const* slot = nullptr;
+		const Anchor* anchor = nullptr;
+		void* anchorVariable = nullptr;
+		std::vector<Entry> entries;
+	};
+
+	bool FindSingleton(const ImageView& image, SingletonInfo& info, const Anchor*& anchor)
+	{
+		for (const Anchor& candidate : kAnchors)
+		{
+			const double start = Log_ElapsedMs();
+			const bool found = Pe_FindSingleton(image, candidate.name, info);
+			Log(L"signature scan '%ls': %ls (string rva 0x%x, refs tried %d, %.1f ms)", candidate.name,
+				found ? L"found" : L"no match", info.stringRva, info.refsTried, Log_ElapsedMs() - start);
+			if (found)
+			{
+				anchor = &candidate;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Looks the variable up; returns false only if the engine call faulted.
+	bool TryFind(Session& session, const wchar_t* name, void** variable)
+	{
+		void* manager = *session.slot;
+		if (manager == nullptr)
+		{
+			*variable = nullptr;
+			return true;
+		}
+		return Console_Find(manager, name, variable);
+	}
+
+	bool CheckAnchor(Session& session, bool& ready)
+	{
+		ready = false;
+		if (session.anchorVariable == nullptr)
+		{
+			if (!TryFind(session, session.anchor->name, &session.anchorVariable))
+			{
+				Log(L"ERROR: exception in FindConsoleVariable (vtable slot 0xb8 is wrong)");
+				return false;
+			}
+			if (session.anchorVariable == nullptr)
+			{
+				return true;
+			}
+			bool typeOk = false;
+			if (!Console_HasType(session.anchorVariable, session.anchor->expectedType, &typeOk) || !typeOk)
+			{
+				Log(L"ERROR: sanity check failed: '%ls' is not of the expected type, vtable layout differs", session.anchor->name);
+				return false;
+			}
+			Log(L"sanity check ok: '%ls' found, type %ls", session.anchor->name, Console_TypeName(session.anchor->expectedType));
+		}
+		ready = true;
+		return true;
+	}
+
+	// Polls until the manager exists and all configured CVars are registered, or the timeout passes.
+	bool WaitForConsole(Session& session)
+	{
+		const double start = Log_ElapsedMs();
+		bool managerLogged = false;
+		for (;;)
+		{
+			bool ready = false;
+			if (*session.slot != nullptr)
+			{
+				if (!managerLogged)
+				{
+					managerLogged = true;
+					Log(L"console manager pointer set: %p (+%.1f ms)", *session.slot, Log_ElapsedMs() - start);
+				}
+				if (!CheckAnchor(session, ready))
+				{
+					return false;
+				}
+			}
+
+			bool allFound = ready;
+			for (Entry& entry : session.entries)
+			{
+				if (entry.variable != nullptr || !ready)
+				{
+					continue;
+				}
+				if (!TryFind(session, entry.name.c_str(), &entry.variable))
+				{
+					Log(L"ERROR: exception while looking up '%ls'", entry.name.c_str());
+					return false;
+				}
+				allFound = allFound && entry.variable != nullptr;
+			}
+			for (const Entry& entry : session.entries)
+			{
+				allFound = allFound && entry.variable != nullptr;
+			}
+			if (allFound)
+			{
+				Log(L"console ready after %.1f ms", Log_ElapsedMs() - start);
+				return true;
+			}
+			if (Log_ElapsedMs() - start > kWaitTimeoutMs)
+			{
+				break;
+			}
+			Sleep(1);
+		}
+
+		if (session.anchorVariable == nullptr)
+		{
+			Log(L"ERROR: timed out waiting for console manager / '%ls'", session.anchor->name);
+			return false;
+		}
+		for (const Entry& entry : session.entries)
+		{
+			if (entry.variable == nullptr)
+			{
+				Log(L"WARNING: CVar never registered within %lu ms: %ls", kWaitTimeoutMs, entry.name.c_str());
+			}
+		}
+		return true;
+	}
+
+	bool ReadFormatted(void* variable, std::wstring& text, const wchar_t*& typeName)
+	{
+		CVarValue value;
+		if (!Console_Read(variable, &value))
+		{
+			return false;
+		}
+		wchar_t buffer[300];
+		Console_Format(value, buffer, _countof(buffer));
+		text = buffer;
+		typeName = Console_TypeName(value.type);
+		return true;
+	}
+
+	bool ApplyAll(Session& session)
+	{
+		for (Entry& entry : session.entries)
+		{
+			if (entry.variable == nullptr)
+			{
+				continue;
+			}
+			std::wstring before;
+			std::wstring after;
+			const wchar_t* typeName = L"";
+			if (!ReadFormatted(entry.variable, before, typeName) || !Console_Set(entry.variable, entry.value.c_str())
+				|| !ReadFormatted(entry.variable, after, typeName))
+			{
+				Log(L"ERROR: exception while applying '%ls', stopping", entry.name.c_str());
+				return false;
+			}
+			entry.applied = after;
+			Log(L"%ls: %ls -> %ls (requested %ls, %ls)", entry.name.c_str(), before.c_str(), after.c_str(), entry.value.c_str(), typeName);
+		}
+		return true;
+	}
+
+	bool Reapply(Session& session)
+	{
+		Log(L"re-applying configured CVars");
+		for (Entry& entry : session.entries)
+		{
+			if (entry.variable == nullptr)
+			{
+				continue;
+			}
+			std::wstring current;
+			const wchar_t* typeName = L"";
+			if (!ReadFormatted(entry.variable, current, typeName))
+			{
+				Log(L"ERROR: exception while reading '%ls', stopping", entry.name.c_str());
+				return false;
+			}
+			if (current != entry.applied)
+			{
+				Log(L"DRIFT %ls: expected %ls, now %ls", entry.name.c_str(), entry.applied.c_str(), current.c_str());
+			}
+		}
+		return ApplyAll(session);
+	}
+
+	bool Dump(Session& session, const ImageView& image, const Config& config)
+	{
+		const double start = Log_ElapsedMs();
+		NameSet names;
+		Pe_CollectCVarNames(image, config.dumpPrefixes, names);
+		Log(L"dump: %zu candidate names in .rdata (%.1f ms)", names.size(), Log_ElapsedMs() - start);
+
+		size_t live = 0;
+		for (const std::wstring& name : names)
+		{
+			void* variable = nullptr;
+			if (!TryFind(session, name.c_str(), &variable))
+			{
+				Log(L"ERROR: exception during dump lookup of '%ls', stopping", name.c_str());
+				return false;
+			}
+			if (variable == nullptr)
+			{
+				continue;
+			}
+			std::wstring text;
+			const wchar_t* typeName = L"";
+			if (!ReadFormatted(variable, text, typeName))
+			{
+				Log(L"ERROR: exception reading '%ls', stopping", name.c_str());
+				return false;
+			}
+			++live;
+			Log(L"CVAR %ls = %ls (%ls)", name.c_str(), text.c_str(), typeName);
+		}
+		Log(L"dump done: %zu live CVars (%.1f ms)", live, Log_ElapsedMs() - start);
+		return true;
+	}
+
+	void RunSession(HMODULE self)
+	{
+		Log_Open(self);
+		const Config config = Config_Load(self);
+
+		HMODULE host = GetModuleHandleW(nullptr);
+		ImageView image;
+		if (!Pe_Open(host, image))
+		{
+			Log(L"ERROR: host image headers invalid");
+			return;
+		}
+		Log(L"host module base %p, image size 0x%x (%u bytes), %u sections", static_cast<const void*>(image.base), image.size, image.size,
+			static_cast<unsigned>(image.sectionCount));
+		Log(L"enabled=%d dumpDelay=%ds reapply=%d cvars=%zu prefixes=%zu", config.enabled ? 1 : 0, config.dumpDelaySeconds,
+			config.reapplyAfterDump ? 1 : 0, config.cvars.size(), config.dumpPrefixes.size());
+		if (!config.enabled)
+		{
+			Log(L"disabled by ini, exiting worker");
+			return;
+		}
+
+		SingletonInfo info;
+		Session session;
+		if (!FindSingleton(image, info, session.anchor))
+		{
+			Log(L"singleton not found");
+			return;
+		}
+		Log(L"singleton: string rva 0x%x, reference rva 0x%x, function rva 0x%x, singleton global rva 0x%x", info.stringRva, info.refRva,
+			info.functionRva, info.singletonRva);
+		session.slot = reinterpret_cast<void* const*>(image.base + info.singletonRva);
+
+		for (const auto& pair : config.cvars)
+		{
+			Entry entry;
+			entry.name = pair.first;
+			entry.value = pair.second;
+			session.entries.push_back(entry);
+		}
+
+		if (!WaitForConsole(session) || !ApplyAll(session))
+		{
+			return;
+		}
+
+		Log(L"sleeping %d s before dump", config.dumpDelaySeconds);
+		Sleep(static_cast<DWORD>(config.dumpDelaySeconds) * 1000);
+		if (!Dump(session, image, config))
+		{
+			return;
+		}
+		if (config.reapplyAfterDump)
+		{
+			Reapply(session);
+		}
+		Log(L"worker finished");
+	}
+
+	// Last-resort guard so a fault in scanning code can never take the game down.
+	void RunGuarded(HMODULE self)
+	{
+		__try
+		{
+			RunSession(self);
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			Log(L"ERROR: unhandled exception 0x%08lx in worker", GetExceptionCode());
+		}
+	}
+}
+
+DWORD WINAPI Worker_Run(LPVOID parameter)
+{
+	RunGuarded(static_cast<HMODULE>(parameter));
+	return 0;
+}
