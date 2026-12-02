@@ -49,6 +49,9 @@ deleted, and each command executed and logged as `command: ...`.
 | `apply` | apply `[CVars]` now |
 | `dump` | run the CVar dump now |
 | `set <name> <value>` | `Set` one CVar with SetByCode, log before/after |
+| `objdump [substring]` | dump every PrimitiveComponent (or those matching the case-insensitive substring) to `HSPhysOpt_objdump.txt` |
+| `collresp <substring> <channel> <response>` | `SetCollisionResponseToChannel` on matching non-template components (0 ignore, 1 overlap, 2 block) |
+| `armorcol apply\|off\|on\|status` | force one full armor pass (works with `Enabled=0`) / stop changes (no revert) / re-enable / stats |
 
 ### `HSPhysOpt_bench.csv`
 
@@ -80,6 +83,54 @@ stacks per group for `GameThread` and every group containing `Chaos` or `Physics
 exe are bare hex RVAs, others `module+rva`. Stacks are deduplicated by a 64-bit hash of the function keys.
 The log reports samples per group and the sampler's own busy time.
 
+## Reflection layer and armor collision
+
+`reflect.*` is a minimal Unreal reflection layer (FName decoding, `FUObjectArray` enumeration, class and
+function lookup, `UObject::ProcessEvent`). It is initialised lazily on the game thread (through the
+`UGameEngine::Tick` hook) the first time `objdump`, `collresp` or `armorcol` needs it, and logs every
+step with a `reflect:` prefix. Any failed check disables the layer instead of touching the engine.
+
+Anchors, found by signature at runtime (build CL-2980 values in brackets; `tools/check_reflect_anchors.py`
+re-derives them offline from the exe):
+- `GUObjectArray` [rva 0x8bfd230]: the function referencing the UTF-16 string "Max UObject count is invalid..."
+  (`AllocateObjectPool`) has one `E8` caller; the last `lea rcx,[rip+x]` within 0x20 bytes before it is the array.
+- `FNamePool` [rva 0x8b1a940]: the function referencing the ANSI string `ByteProperty` is the pool constructor;
+  its callers do `lea rcx,[rip+x]` right before the call (majority vote, 25 of 26 callers).
+
+Verified or calibrated at runtime: FName 0 decodes to `None`; `NumElements` in 10k..2M and
+`InternalIndex == index` for the first objects; `UStruct::SuperStruct` offset probed 0x30..0x68 (Actor -> Object,
+Pawn -> Actor); `vtable[77]` (ProcessEvent) lies in host code; `UStruct::ChildProperties` (SuperStruct+0x10 first) and
+`FProperty::Offset_Internal` (0x4C first) from the parameter lists of `PrimitiveComponent::GetCollisionResponseToChannel`
+and `SetCollisionResponseToChannel`. Assumed, not probed: UObject field offsets (flags 8, index 0xC, class 0x10,
+name 0x18, outer 0x20), FNamePool blocks at +0x10, `FUObjectItem` 24 bytes with 65536 per chunk, FField next/name at
++0x20/+0x28, item flags Unreachable `1<<28` / Garbage `1<<29` skipped, RF_ClassDefaultObject|RF_ArchetypeObject = 0x30.
+
+### objdump
+
+`HSPhysOpt_objdump.txt` has one line per component:
+`COMP owner=<Name>(<Class>) comp=<Name>(<Class>) objtype=<n> enabled=<n> resp=<32 digits> mesh=<asset> chain=<outer/outer/...> flags=0x..`
+(`resp` = response per channel 0..31: 0 ignore, 1 overlap, 2 block; `mesh` = StaticMesh / SkinnedAsset name when
+the component has one; `template=1` marks class default objects and archetypes), followed by `SUMMARY`, `CLASS` and
+`OBJTYPE` lines. The log only gets the summary and the file path. Capped at 20000 components. It calls the getters 34
+times per component through ProcessEvent on the game thread, so a large dump stalls the game for a moment.
+
+### [ArmorCollision]
+
+| key | default | meaning |
+|---|---|---|
+| `Enabled` | 0 | 1 = scan every 500 ms |
+| `MatchComponent` | empty | comma list, case-insensitive substrings of component name, component class, mesh asset name or outer chain |
+| `MatchOwnerClass` | empty | comma list; the owner actor class must contain one of them; empty = any owner |
+| `MatchObjectType` | -1 | ECollisionChannel of the component's object type; -1 = any |
+| `IgnoreChannels` | empty | comma list of channels (0..31) set to Ignore on every match |
+
+At least one of the three match keys and `IgnoreChannels` must be set, otherwise it refuses to run. Hot reloaded with the
+ini; changing a match key rescans everything. Per pass the game thread enumerates `FUObjectArray`, skips objects it has
+already classified (pointer cache per index, 1/20 of it revalidated per pass; at most 30000 new classifications and 300
+modified components per pass), and for each new matching component reads the response per channel and sets the ones
+that are not Ignore. Class default objects and archetypes are never modified. Logs `armorcol: owner=... N components changed`
+per owner, a running total and the pass time. The first four changes log a read-back of the response. `off` does not revert.
+
 ## Files next to the DLL
 
 `HSPhysOpt.ini` (created with defaults if missing), `HSPhysOpt.log` (truncated at start,
@@ -94,7 +145,7 @@ UTF-8, `[ms since load]` prefix, flushed per line), `HSPhysOpt.cmd` (you create 
 | `[General] FpsReportSeconds` | 10 | interval of the `FPS` log line |
 | `[CVars] name=value` | none | applied in file order, re-applied on every save; `;` starts a comment |
 
-Only `[CVars]` is hot reloaded; `[General]` is read once at start. Removing a line does not revert the CVar.
+`[CVars]` and `[ArmorCollision]` are hot reloaded; `[General]` is read once at start. Removing a line does not revert the CVar.
 
 ## Build
 

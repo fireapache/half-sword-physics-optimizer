@@ -33,29 +33,41 @@ namespace
 		return (section.Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0 && (section.Characteristics & IMAGE_SCN_MEM_DISCARDABLE) == 0;
 	}
 
-	// Finds a UTF-16 string that is preceded and followed by a UTF-16 NUL; returns its RVA or 0.
-	uint32_t FindWideString(const ImageView& image, const wchar_t* text)
+	// Finds a string (UTF-16 when unit is 2, ANSI when 1) that is preceded and followed by a NUL of its unit size;
+	// returns its RVA or 0.
+	uint32_t FindStringBytes(const ImageView& image, const uint8_t* needle, size_t byteCount, uint32_t unit)
 	{
-		const size_t byteCount = wcslen(text) * sizeof(wchar_t);
-		const uint8_t* needle = reinterpret_cast<const uint8_t*>(text);
 		for (uint16_t s = 0; s < image.sectionCount; ++s)
 		{
 			const uint8_t* data = nullptr;
 			uint32_t length = 0;
-			if (!IsScannableData(image.sections[s]) || !SectionSpan(image, image.sections[s], data, length) || length < byteCount + 4)
+			if (!IsScannableData(image.sections[s]) || !SectionSpan(image, image.sections[s], data, length) || length < byteCount + 2 * unit)
 			{
 				continue;
 			}
-			for (uint32_t i = 2; i + byteCount + 2 <= length; i += 2)
+			for (uint32_t i = unit; i + byteCount + unit <= length; i += unit)
 			{
-				if (data[i] == needle[0] && memcmp(data + i, needle, byteCount) == 0
-					&& data[i - 1] == 0 && data[i - 2] == 0 && data[i + byteCount] == 0 && data[i + byteCount + 1] == 0)
+				if (data[i] != needle[0] || memcmp(data + i, needle, byteCount) != 0)
+				{
+					continue;
+				}
+				bool bounded = true;
+				for (uint32_t k = 0; k < unit; ++k)
+				{
+					bounded = bounded && data[i - 1 - k] == 0 && data[i + byteCount + k] == 0;
+				}
+				if (bounded)
 				{
 					return image.sections[s].VirtualAddress + i;
 				}
 			}
 		}
 		return 0;
+	}
+
+	uint32_t FindWideString(const ImageView& image, const wchar_t* text)
+	{
+		return FindStringBytes(image, reinterpret_cast<const uint8_t*>(text), wcslen(text) * sizeof(wchar_t), 2);
 	}
 
 	const RUNTIME_FUNCTION* FindFunction(const ImageView& image, uint32_t rva)
@@ -263,48 +275,88 @@ void Pe_CollectCVarNames(const ImageView& image, const std::vector<std::wstring>
 	}
 }
 
-uint32_t Pe_FindFunctionByString(const ImageView& image, const wchar_t* text)
+namespace
 {
-	const uint32_t stringRva = FindWideString(image, text);
-	if (stringRva == 0)
+	// Primary (.pdata, chain-info followed) function of the first rip-relative lea that references stringRva.
+	uint32_t FunctionReferencing(const ImageView& image, uint32_t stringRva)
 	{
+		if (stringRva == 0)
+		{
+			return 0;
+		}
+		for (uint16_t s = 0; s < image.sectionCount; ++s)
+		{
+			const uint8_t* code = nullptr;
+			uint32_t length = 0;
+			if (!IsExecutable(image.sections[s]) || !SectionSpan(image, image.sections[s], code, length) || length < 8)
+			{
+				continue;
+			}
+			const uint32_t sectionRva = image.sections[s].VirtualAddress;
+			for (uint32_t i = 0; i + 7 <= length; ++i)
+			{
+				if ((code[i] != 0x48 && code[i] != 0x4C) || !IsRipLea(code + i))
+				{
+					continue;
+				}
+				int32_t displacement = 0;
+				memcpy(&displacement, code + i + 3, sizeof(displacement));
+				if (static_cast<int64_t>(sectionRva) + i + 7 + displacement != static_cast<int64_t>(stringRva))
+				{
+					continue;
+				}
+				const RUNTIME_FUNCTION* function = FindFunction(image, sectionRva + i);
+				// follow UNW_FLAG_CHAININFO back to the primary (hookable) entry
+				for (int depth = 0; function != nullptr && depth < 16; ++depth)
+				{
+					const uint8_t* unwind = image.base + function->UnwindData;
+					const uint8_t flags = unwind[0] >> 3;
+					if ((flags & 0x4) == 0)
+					{
+						return function->BeginAddress;
+					}
+					const uint8_t codes = unwind[2];
+					function = reinterpret_cast<const RUNTIME_FUNCTION*>(unwind + 4 + ((codes + 1) & ~1) * 2);
+				}
+			}
+		}
 		return 0;
 	}
+}
+
+uint32_t Pe_FindFunctionByString(const ImageView& image, const wchar_t* text)
+{
+	return FunctionReferencing(image, FindWideString(image, text));
+}
+
+uint32_t Pe_FindFunctionByAnsiString(const ImageView& image, const char* text)
+{
+	return FunctionReferencing(image, FindStringBytes(image, reinterpret_cast<const uint8_t*>(text), strlen(text), 1));
+}
+
+void Pe_FindCallers(const ImageView& image, uint32_t functionRva, std::vector<uint32_t>& callers)
+{
 	for (uint16_t s = 0; s < image.sectionCount; ++s)
 	{
 		const uint8_t* code = nullptr;
 		uint32_t length = 0;
-		if (!IsExecutable(image.sections[s]) || !SectionSpan(image, image.sections[s], code, length) || length < 8)
+		if (!IsExecutable(image.sections[s]) || !SectionSpan(image, image.sections[s], code, length) || length < 5)
 		{
 			continue;
 		}
 		const uint32_t sectionRva = image.sections[s].VirtualAddress;
-		for (uint32_t i = 0; i + 7 <= length; ++i)
+		for (uint32_t i = 0; i + 5 <= length; ++i)
 		{
-			if ((code[i] != 0x48 && code[i] != 0x4C) || !IsRipLea(code + i))
+			if (code[i] != 0xE8)
 			{
 				continue;
 			}
 			int32_t displacement = 0;
-			memcpy(&displacement, code + i + 3, sizeof(displacement));
-			if (static_cast<int64_t>(sectionRva) + i + 7 + displacement != static_cast<int64_t>(stringRva))
+			memcpy(&displacement, code + i + 1, sizeof(displacement));
+			if (static_cast<int64_t>(sectionRva) + i + 5 + displacement == static_cast<int64_t>(functionRva))
 			{
-				continue;
-			}
-			const RUNTIME_FUNCTION* function = FindFunction(image, sectionRva + i);
-			// follow UNW_FLAG_CHAININFO back to the primary (hookable) entry
-			for (int depth = 0; function != nullptr && depth < 16; ++depth)
-			{
-				const uint8_t* unwind = image.base + function->UnwindData;
-				const uint8_t flags = unwind[0] >> 3;
-				if ((flags & 0x4) == 0)
-				{
-					return function->BeginAddress;
-				}
-				const uint8_t codes = unwind[2];
-				function = reinterpret_cast<const RUNTIME_FUNCTION*>(unwind + 4 + ((codes + 1) & ~1) * 2);
+				callers.push_back(sectionRva + i);
 			}
 		}
 	}
-	return 0;
 }

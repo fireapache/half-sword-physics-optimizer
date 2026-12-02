@@ -1,6 +1,8 @@
 #include "commands.h"
 
+#include "armorcol.h"
 #include "callcount.h"
+#include "objdump.h"
 #include "poke.h"
 
 #include "bench.h"
@@ -138,6 +140,26 @@ namespace
 				return;
 			}
 			Poke_Apply(static_cast<uintptr_t>(wcstoull(rvaText.c_str(), nullptr, 16)), expected, replacement);
+		}
+		else if (verb == L"objdump")
+		{
+			ObjDump_Run(self, TakeWord(rest));
+		}
+		else if (verb == L"collresp")
+		{
+			const std::wstring substring = TakeWord(rest);
+			const std::wstring channel = TakeWord(rest);
+			const std::wstring response = TakeWord(rest);
+			if (substring.empty() || channel.empty() || response.empty())
+			{
+				Log(L"command: usage: collresp <substring> <channel 0..31> <response 0=ignore 1=overlap 2=block>");
+				return;
+			}
+			CollResp_Run(substring, _wtoi(channel.c_str()), _wtoi(response.c_str()));
+		}
+		else if (verb == L"armorcol")
+		{
+			ArmorCol_Command(rest);
 		}
 		else if (verb == L"apply")
 		{

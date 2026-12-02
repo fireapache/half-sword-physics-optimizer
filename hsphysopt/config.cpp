@@ -3,6 +3,7 @@
 #include "util.h"
 
 #include <string.h>
+#include <wctype.h>
 
 namespace
 {
@@ -26,7 +27,22 @@ namespace
 		"; name=value, applied on the game thread at Code priority (Console priority if the game set it there).\r\n"
 		"; Saving this file while the game runs re-applies every entry.\r\n"
 		"; 2 = never block the game thread on physics (requires AsyncInFlightSteps > 3, see above).\r\n"
-		"p.AsyncPhysicsBlockMode=2\r\n";
+		"p.AsyncPhysicsBlockMode=2\r\n"
+		"\r\n"
+		"[ArmorCollision]\r\n"
+		"; Changes collision responses of matching PrimitiveComponents at runtime (SetCollisionResponseToChannel via\r\n"
+		"; ProcessEvent). Hot reloaded. Use the objdump command to find what to match, see README.\r\n"
+		"Enabled=0\r\n"
+		"; Components match if ANY of these case-insensitive substrings occurs in the component name, component class,\r\n"
+		"; mesh asset name or the outer chain names (comma list).\r\n"
+		"MatchComponent=\r\n"
+		"; Only components whose owner actor class contains one of these (comma list); empty = any owner.\r\n"
+		"MatchOwnerClass=\r\n"
+		"; Only components with this collision object type (ECollisionChannel number), -1 = any.\r\n"
+		"MatchObjectType=-1\r\n"
+		"; Channels the matching components should IGNORE (comma list of ECollisionChannel numbers),\r\n"
+		"; e.g. 0 (WorldStatic), 1 (WorldDynamic) and the armor's own channel.\r\n"
+		"IgnoreChannels=\r\n";
 
 	void WriteDefaultIni(const std::wstring& path)
 	{
@@ -73,6 +89,42 @@ namespace
 			start = end + 1;
 		}
 		return parts;
+	}
+
+	std::wstring Lower(std::wstring text)
+	{
+		for (wchar_t& c : text)
+		{
+			c = static_cast<wchar_t>(towlower(c));
+		}
+		return text;
+	}
+
+	void ParseArmor(const std::wstring& path, ArmorConfig& armor)
+	{
+		wchar_t buffer[2048] = {};
+		const wchar_t* section = L"ArmorCollision";
+		armor.enabled = GetPrivateProfileIntW(section, L"Enabled", 0, path.c_str()) != 0;
+		armor.matchObjectType = static_cast<int>(GetPrivateProfileIntW(section, L"MatchObjectType", static_cast<UINT>(-1), path.c_str()));
+		GetPrivateProfileStringW(section, L"MatchComponent", L"", buffer, static_cast<DWORD>(_countof(buffer)), path.c_str());
+		for (const std::wstring& part : SplitComma(buffer))
+		{
+			armor.matchComponent.push_back(Lower(part));
+		}
+		GetPrivateProfileStringW(section, L"MatchOwnerClass", L"", buffer, static_cast<DWORD>(_countof(buffer)), path.c_str());
+		for (const std::wstring& part : SplitComma(buffer))
+		{
+			armor.matchOwnerClass.push_back(Lower(part));
+		}
+		GetPrivateProfileStringW(section, L"IgnoreChannels", L"", buffer, static_cast<DWORD>(_countof(buffer)), path.c_str());
+		for (const std::wstring& part : SplitComma(buffer))
+		{
+			const int channel = _wtoi(part.c_str());
+			if (channel >= 0 && channel <= 31)
+			{
+				armor.ignoreChannels.push_back(channel);
+			}
+		}
 	}
 
 	void ParseCVars(const std::wstring& path, Config& config)
@@ -125,6 +177,7 @@ Config Config_Load(HMODULE self)
 	config.dumpPrefixes = SplitComma(prefixes);
 
 	ParseCVars(path, config);
+	ParseArmor(path, config.armor);
 	return config;
 }
 

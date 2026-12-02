@@ -41,3 +41,9 @@ void Pe_CollectCVarNames(const ImageView& image, const std::vector<std::wstring>
 
 // RVA of the (primary) function that references the UTF-16 string `text` via a rip-relative lea; 0 if none.
 uint32_t Pe_FindFunctionByString(const ImageView& image, const wchar_t* text);
+
+// Same for an ANSI string (the engine keeps its predefined FName table as ANSI).
+uint32_t Pe_FindFunctionByAnsiString(const ImageView& image, const char* text);
+
+// Appends the RVA of every `E8 rel32` call instruction in executable sections that targets functionRva.
+void Pe_FindCallers(const ImageView& image, uint32_t functionRva, std::vector<uint32_t>& callers);

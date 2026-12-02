@@ -5,6 +5,16 @@
 #include <utility>
 #include <vector>
 
+// [ArmorCollision]: see armorcol.h. Match strings are stored lower case.
+struct ArmorConfig
+{
+	bool enabled = false;
+	std::vector<std::wstring> matchComponent;
+	std::vector<std::wstring> matchOwnerClass;
+	int matchObjectType = -1;
+	std::vector<int> ignoreChannels;
+};
+
 struct Config
 {
 	bool enabled = true;
@@ -15,6 +25,7 @@ struct Config
 	int asyncInFlightSteps = 8;
 	std::vector<std::wstring> dumpPrefixes;
 	std::vector<std::pair<std::wstring, std::wstring>> cvars;
+	ArmorConfig armor;
 };
 
 // Loads HSPhysOpt.ini next to the DLL, writing a default one first if it is missing.

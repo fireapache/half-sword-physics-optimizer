@@ -1,5 +1,6 @@
 #include "worker.h"
 
+#include "armorcol.h"
 #include "cmdline.h"
 #include "patches.h"
 #include "gamethread.h"
@@ -15,6 +16,7 @@
 #include "frametime.h"
 #include "log.h"
 #include "pe_scan.h"
+#include "reflect.h"
 
 #include <vector>
 
@@ -399,6 +401,7 @@ namespace
 	{
 		Config fresh = Config_Load(context.self);
 		Log(L"ini changed, reloading: %zu CVars", fresh.cvars.size());
+		ArmorCol_Configure(fresh.armor);
 		context.session.entries.clear();
 		for (const auto& pair : fresh.cvars)
 		{
@@ -482,6 +485,7 @@ namespace
 			Commands_Poll(context.self, handlers);
 		}
 
+		ArmorCol_Tick(now);
 		Bench_Tick();
 		FrameTime_Poll();
 	}
@@ -543,6 +547,8 @@ namespace
 		Log(L"%ls", Cmdline_Status());
 		Patches_Apply(context.self, config.asyncInFlightSteps);
 		GameThread_Install(image);
+		Reflect_Setup(self, image);
+		ArmorCol_Configure(config.armor);
 		Log(L"enabled=%d dumpDelay=%ds reapply=%d fpsReport=%ds cvars=%zu prefixes=%zu", config.enabled ? 1 : 0, config.dumpDelaySeconds,
 			config.reapplyAfterDump ? 1 : 0, config.fpsReportSeconds, config.cvars.size(), config.dumpPrefixes.size());
 		if (!config.enabled)
