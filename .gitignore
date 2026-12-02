@@ -1,0 +1,11 @@
+.venv/
+tools/node-v*/
+tools/rea/
+build/
+out/
+*.exe
+*.dll
+*.pdb
+*.etl
+*.dmp
+__pycache__/
