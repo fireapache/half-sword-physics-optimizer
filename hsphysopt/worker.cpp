@@ -1,5 +1,9 @@
 #include "worker.h"
 
+#include "cmdline.h"
+
+#include <math.h>
+
 #include "bench.h"
 #include "commands.h"
 #include "config.h"
@@ -178,6 +182,39 @@ namespace
 		return true;
 	}
 
+	bool ValueMatches(const std::wstring& actual, const std::wstring& requested)
+	{
+		wchar_t* endA = nullptr;
+		wchar_t* endR = nullptr;
+		const double a = wcstod(actual.c_str(), &endA);
+		const double r = wcstod(requested.c_str(), &endR);
+		if (endA != actual.c_str() && endR != requested.c_str() && *endR == L'\0')
+		{
+			return fabs(a - r) <= 1e-4 * (fabs(r) + 1.0);
+		}
+		return _wcsicmp(actual.c_str(), requested.c_str()) == 0;
+	}
+
+	// Sets at Code priority; if the value does not stick (the game set it at Console priority, e.g. t.MaxFPS
+	// from the frame-rate option) retries at Console priority. Returns false on an engine exception.
+	bool SetWithFallback(void* variable, const std::wstring& value, std::wstring& after, const wchar_t*& typeName, bool& usedConsole)
+	{
+		usedConsole = false;
+		if (!Console_Set(variable, value.c_str()) || !ReadFormatted(variable, after, typeName))
+		{
+			return false;
+		}
+		if (!ValueMatches(after, value))
+		{
+			usedConsole = true;
+			if (!Console_Set(variable, value.c_str(), kConsoleSetByConsole) || !ReadFormatted(variable, after, typeName))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	bool ApplyAll(Session& session)
 	{
 		for (Entry& entry : session.entries)
@@ -189,14 +226,15 @@ namespace
 			std::wstring before;
 			std::wstring after;
 			const wchar_t* typeName = L"";
-			if (!ReadFormatted(entry.variable, before, typeName) || !Console_Set(entry.variable, entry.value.c_str())
-				|| !ReadFormatted(entry.variable, after, typeName))
+			bool usedConsole = false;
+			if (!ReadFormatted(entry.variable, before, typeName) || !SetWithFallback(entry.variable, entry.value, after, typeName, usedConsole))
 			{
 				Log(L"ERROR: exception while applying '%ls', stopping", entry.name.c_str());
 				return false;
 			}
 			entry.applied = after;
-			Log(L"%ls: %ls -> %ls (requested %ls, %ls)", entry.name.c_str(), before.c_str(), after.c_str(), entry.value.c_str(), typeName);
+			Log(L"%ls: %ls -> %ls (requested %ls, %ls%ls)", entry.name.c_str(), before.c_str(), after.c_str(), entry.value.c_str(), typeName,
+				usedConsole ? L", console priority" : L"");
 		}
 		return true;
 	}
@@ -326,13 +364,15 @@ namespace
 		std::wstring before;
 		std::wstring after;
 		const wchar_t* typeName = L"";
-		if (!ReadFormatted(variable, before, typeName) || !Console_Set(variable, value.c_str()) || !ReadFormatted(variable, after, typeName))
+		bool usedConsole = false;
+		if (!ReadFormatted(variable, before, typeName) || !SetWithFallback(variable, value, after, typeName, usedConsole))
 		{
 			Log(L"ERROR: exception while setting '%ls'", name.c_str());
 			context.consoleOk = false;
 			return;
 		}
-		Log(L"%ls: %ls -> %ls (requested %ls, %ls)", name.c_str(), before.c_str(), after.c_str(), value.c_str(), typeName);
+		Log(L"%ls: %ls -> %ls (requested %ls, %ls%ls)", name.c_str(), before.c_str(), after.c_str(), value.c_str(), typeName,
+			usedConsole ? L", console priority" : L"");
 	}
 
 	void ReloadIni(Context& context)
@@ -465,6 +505,7 @@ namespace
 		const ImageView& image = context.image;
 		Log(L"host module base %p, image size 0x%x (%u bytes), %u sections", static_cast<const void*>(image.base), image.size, image.size,
 			static_cast<unsigned>(image.sectionCount));
+		Log(L"%ls", Cmdline_Status());
 		Log(L"enabled=%d dumpDelay=%ds reapply=%d fpsReport=%ds cvars=%zu prefixes=%zu", config.enabled ? 1 : 0, config.dumpDelaySeconds,
 			config.reapplyAfterDump ? 1 : 0, config.fpsReportSeconds, config.cvars.size(), config.dumpPrefixes.size());
 		if (!config.enabled)

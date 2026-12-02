@@ -17,7 +17,6 @@ namespace
 	const size_t kSlotGetInt = 0xa0;
 	const size_t kSlotGetFloat = 0xa8;
 	const size_t kSlotGetString = 0xb0;
-	const uint32_t kSetByCode = 0x0C000000;
 
 	struct FString
 	{
@@ -106,11 +105,11 @@ bool Console_HasType(void* variable, CVarType type, bool* result)
 	}
 }
 
-bool Console_Set(void* variable, const wchar_t* value)
+bool Console_Set(void* variable, const wchar_t* value, unsigned int setBy)
 {
 	__try
 	{
-		reinterpret_cast<SetFn>(Slot(variable, kSlotSet))(variable, value, kSetByCode);
+		reinterpret_cast<SetFn>(Slot(variable, kSlotSet))(variable, value, setBy);
 		return true;
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER)

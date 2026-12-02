@@ -1,3 +1,4 @@
+#include "cmdline.h"
 #include "log.h"
 #include "worker.h"
 
@@ -27,6 +28,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 		Log_MarkLoad();
 		SetEnvIfMissing(L"SteamAppId", L"2397300");
 		SetEnvIfMissing(L"SteamGameId", L"2397300");
+		Cmdline_Install(instance);
 		HANDLE thread = CreateThread(nullptr, 0, Worker_Run, instance, 0, nullptr);
 		if (thread != nullptr)
 		{

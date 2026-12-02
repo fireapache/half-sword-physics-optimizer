@@ -1,5 +1,7 @@
 #include "commands.h"
 
+#include "callcount.h"
+
 #include "bench.h"
 #include "log.h"
 #include "profiler.h"
@@ -113,6 +115,16 @@ namespace
 				return;
 			}
 			Profiler_Start(self, _wtoi(seconds.c_str()), SplitComma(rest));
+		}
+		else if (verb == L"count" || verb == L"countdt")
+		{
+			const std::wstring rvaText = TakeWord(rest);
+			if (rvaText.empty())
+			{
+				Log(L"command: usage: count <rva-hex> [label]");
+				return;
+			}
+			CallCount_Add(static_cast<uintptr_t>(wcstoull(rvaText.c_str(), nullptr, 16)), rest, verb == L"countdt");
 		}
 		else if (verb == L"apply")
 		{

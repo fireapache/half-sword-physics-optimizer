@@ -20,7 +20,7 @@ namespace
 	const size_t kStackTableSize = 1u << 14;
 	const size_t kStackKeep = 300;
 	const double kRefreshMs = 500.0;
-	const wchar_t* const kDefaultPrefixes[] = { L"GameThread", L"Chaos", L"Foreground Worker", L"Background Worker", L"RenderThread", L"RHIThread" };
+	const wchar_t* const kDefaultPrefixes[] = { L"GameThread", L"Chaos", L"Foreground Worker", L"Background Worker", L"RenderThread", L"RHIThread", L"tid" };
 
 	struct ModuleInfo
 	{
@@ -106,7 +106,7 @@ namespace
 	{
 		for (const std::wstring& prefix : prefixes)
 		{
-			if (name.rfind(prefix, 0) == 0)
+			if (prefix == L"*" || name.rfind(prefix, 0) == 0)
 			{
 				return true;
 			}
@@ -129,7 +129,8 @@ namespace
 		}
 		g_groupNames.push_back(group);
 		const size_t index = g_groupNames.size() - 1;
-		g_groupStacks[index] = group == L"GameThread" || group.find(L"Chaos") != std::wstring::npos || group.find(L"Physics") != std::wstring::npos;
+		g_groupStacks[index] = group == L"GameThread" || group.find(L"Chaos") != std::wstring::npos || group.find(L"Physics") != std::wstring::npos
+			|| group.rfind(L"tid-", 0) == 0 || group.rfind(L"Foreground Worker", 0) == 0;
 		return static_cast<uint32_t>(index);
 	}
 
@@ -447,8 +448,19 @@ namespace
 			{
 				continue;
 			}
-			const std::wstring name = Threads_Name(handle);
-			if (name.empty() || !MatchesPrefix(name, prefixes))
+			std::wstring name = Threads_Name(handle);
+			const bool unnamed = name.empty();
+			if (unnamed)
+			{
+				// Unnamed threads (e.g. the Chaos physics thread) get a per-thread group "tid-<id as letters>"
+				// so StripDigits keeps them apart; match them with prefix "tid" or "*".
+				name = L"tid-";
+				for (wchar_t c : std::to_wstring(entry.th32ThreadID))
+				{
+					name.push_back(static_cast<wchar_t>(L'a' + (c - L'0')));
+				}
+			}
+			if (!MatchesPrefix(name, prefixes))
 			{
 				CloseHandle(handle);
 				continue;
@@ -456,7 +468,7 @@ namespace
 			Target& target = g_targets[g_targetCount++];
 			target.id = entry.th32ThreadID;
 			target.handle = handle;
-			target.group = GroupFor(StripDigits(name));
+			target.group = GroupFor(unnamed ? name : StripDigits(name));
 		}
 		CloseHandle(snapshot);
 

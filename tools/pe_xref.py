@@ -122,3 +122,26 @@ def main():
 
 if __name__ == "__main__":
 	main()
+
+
+def primary_function(pe, rva):
+	"""Function containing rva, following UNW_FLAG_CHAININFO to the primary (hookable) function entry."""
+	fn = function_start(pe, rva)
+	if not fn:
+		return None
+	begin, end = fn
+	arr = _text_cache["pdata"]
+	for _ in range(16):
+		k = int(np.searchsorted(arr[:, 0], begin, side="right") - 1)
+		unwind = int(arr[k, 2])
+		s = section_of_rva(pe, unwind)
+		off = s.PointerToRawData + unwind - s.VirtualAddress
+		raw = pe.__data__
+		flags = raw[off] >> 3
+		count = raw[off + 2]
+		if not flags & 0x4:
+			return begin, end
+		chain = off + 4 + ((count + 1) & ~1) * 2
+		begin = int.from_bytes(raw[chain:chain + 4], "little")
+		end = int.from_bytes(raw[chain + 4:chain + 8], "little")
+	return begin, end

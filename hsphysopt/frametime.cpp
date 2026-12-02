@@ -1,5 +1,7 @@
 #include "frametime.h"
 
+#include "callcount.h"
+
 #include "log.h"
 #include "stats.h"
 
@@ -142,6 +144,7 @@ namespace
 		}
 		Log(L"FPS frames=%zu avg=%.1f fps avg_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f%ls", stats.frames, stats.avgFps, stats.avgMs, stats.p50Ms,
 			stats.p95Ms, stats.p99Ms, stats.maxMs, lost != 0 ? L" (ring overrun)" : L"");
+		CallCount_Report(stats.frames, stats.avgMs * static_cast<double>(stats.frames));
 	}
 }
 
