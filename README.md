@@ -33,27 +33,42 @@ Details and evidence: `notes/findings-cl2980.md`.
 Later in a fight PhysOpt measured 55-60 fps (p99 ~21 ms). The remaining limit is the game thread:
 ~39% Blueprint logic (game data) and ~27% the engine pushing moved bodies into its scene-query structure.
 
+## Install
+
+Requirements: Windows 10/11 x64, Half Sword installed through Steam, and
+- **Visual Studio 2022 or newer, or the free Build Tools**, with the "Desktop development with C++" workload
+  (only needed to compile `HSPhysOpt.dll`; skipped when an up-to-date `build\HSPhysOpt.dll` is present):
+  `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
+- **Python 3.8+** (`winget install Python.Python.3.12`). The script installs the one package it needs
+  (`pefile`) into a private `.venv` inside this folder.
+
+Then download or clone this repository and double-click **`patch.cmd`** (or run `.\patch.ps1`). It:
+1. finds the game in your Steam libraries (pass `-GameDir "<library>\steamapps\common\Half Sword"` otherwise),
+2. compiles `HSPhysOpt.dll` if it is missing or older than the sources,
+3. writes `HalfSwordUE5-Win64-Shipping-PhysOpt.exe` next to the original exe, copies the DLL and a default
+   `HSPhysOpt.ini`, and verifies that every original section of the exe is byte-identical.
+
+Options: `-GameDir <path>`, `-Rebuild` (always recompile), `-SkipBuild` (never compile), `-ResetIni` (backs up
+and replaces the game's `HSPhysOpt.ini`), `-VerifyOnly` (re-check an existing PhysOpt exe).
+
 ## Use
 
-Launch `F:\SteamLibrary\steamapps\common\Half Sword\HalfswordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping-PhysOpt.exe`
-directly (Steam running). The DLL sets `SteamAppId=2397300` for the process.
-Your in-game Frame Rate option still applies (it is 30 in your settings: raise it to see the gain).
+Launch `<Half Sword>\HalfswordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping-PhysOpt.exe` directly
+(with Steam running). The DLL sets `SteamAppId=2397300` for the process. The original exe still launches
+the unmodified game from Steam. The in-game Frame Rate option still applies: raise it above 30 to see the gain.
 
 Back to stock behaviour without uninstalling: set `AsyncInFlightSteps=0` and `p.AsyncPhysicsBlockMode=0`
 in `HSPhysOpt.ini`. Uninstall: delete `HalfSwordUE5-Win64-Shipping-PhysOpt.exe*` and `HSPhysOpt.*` from that folder.
 
 ## After a game update
 
-Quick way: run `patch.cmd` (or `.\patch.ps1`) from the repo root. It finds the game through Steam, builds
-`HSPhysOpt.dll`, writes the PhysOpt exe next to the original and verifies it. Options: `-GameDir <path>`,
-`-SkipBuild`, `-ResetIni` (backs up and replaces the game's `HSPhysOpt.ini`), `-VerifyOnly`.
+Run `patch.cmd` again: a Steam update replaces the original exe, and the PhysOpt exe must be regenerated from it.
 
-Manual equivalent:
+Manual equivalent (from the repository root):
 
 ```powershell
-cd E:\dev\halfsword-opt
-& cmd.exe /c hsphysopt\build.cmd                       # only if the DLL source changed
-.venv\Scripts\python patcher\make_physopt.py --game-dir "F:\SteamLibrary\steamapps\common\Half Sword" --dll build\HSPhysOpt.dll --ini profiles\HSPhysOpt.ini
+hsphysopt\build.cmd dll                                # only if the DLL source changed
+.venv\Scripts\python patcher\make_physopt.py --game-dir "<library>\steamapps\common\Half Sword" --dll build\HSPhysOpt.dll --ini profiles\HSPhysOpt.ini
 ```
 Then start the PhysOpt exe once and check `HSPhysOpt.log`: every `patch ...` line must say it patched.
 A patch whose signature no longer matches is skipped (never applied blindly); re-derive it with the

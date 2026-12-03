@@ -1,5 +1,10 @@
 @echo off
-rem Builds HSPhysOpt.dll and installs the PhysOpt build of Half Sword. Arguments go to patch.ps1
-rem (e.g. patch.cmd -SkipBuild, patch.cmd -GameDir "F:\SteamLibrary\steamapps\common\Half Sword").
+rem Installs the PhysOpt build of Half Sword: finds the game through Steam, builds HSPhysOpt.dll if needed,
+rem writes the PhysOpt exe next to the original. Arguments go to patch.ps1
+rem (e.g. patch.cmd -Rebuild, patch.cmd -GameDir "D:\SteamLibrary\steamapps\common\Half Sword").
+setlocal
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0patch.ps1" %*
-exit /b %ERRORLEVEL%
+set RC=%ERRORLEVEL%
+rem Started by double-click (Explorer runs "cmd /c"): keep the window open so the result can be read.
+echo %CMDCMDLINE% | "%SystemRoot%\System32\find.exe" /i "/c" >nul && pause
+exit /b %RC%
