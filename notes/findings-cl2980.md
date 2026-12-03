@@ -125,3 +125,12 @@ component moves (scene-query tree updates), not collision.
 - p.Chaos.AccelerationStructureSplitStaticDynamic=0 at runtime CRASHES the game (access violation). Never set it.
 - Remaining lever: route kinematic particles to the Dynamic bucket (bucket-selection code is inlined /
   not yet located). Upper bound ~4 ms/frame (~+10% fps at 40 fps).
+
+## Correction 2026-12-03: the ~4.8 ms are OVERLAP QUERIES, not tree updates
+- `sqprobe` (hook on vtable slot `0x1d07fe0`, args this/bounds*/payload*) shows the 'payload' is a stack
+  object with a vtable (5-6 distinct visitor types 0x7ff6199348xx) and the 'bounds' are query boxes (many ~2 units).
+  Nearly all calls hit one scene-wide collection. `0x1cf3720` = collection overlap (runs the visitor over every
+  tree, stops when it returns false); `0x1cf80a0` = AABB-tree overlap traversal.
+- Most likely source: UPrimitiveComponent::UpdateOverlaps after each move of components with GenerateOverlapEvents
+  (~700 armor/body pieces). Next: confirm the caller chain, then test GenerateOverlapEvents off on CM_Armor_*
+  at runtime (reflection, as armorcol does), or throttle/defer UpdateOverlaps in code.

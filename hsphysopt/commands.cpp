@@ -4,6 +4,7 @@
 #include "callcount.h"
 #include "objdump.h"
 #include "poke.h"
+#include "sqcache.h"
 
 #include "bench.h"
 #include "log.h"
@@ -118,6 +119,10 @@ namespace
 				return;
 			}
 			Profiler_Start(self, _wtoi(seconds.c_str()), SplitComma(rest));
+		}
+		else if (verb == L"sqprobe")
+		{
+			SqCache_Probe(_wtoi(TakeWord(rest).c_str()));
 		}
 		else if (verb == L"capture")
 		{
