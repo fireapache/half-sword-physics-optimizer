@@ -44,6 +44,12 @@ in `HSPhysOpt.ini`. Uninstall: delete `HalfSwordUE5-Win64-Shipping-PhysOpt.exe*`
 
 ## After a game update
 
+Quick way: run `patch.cmd` (or `.\patch.ps1`) from the repo root. It finds the game through Steam, builds
+`HSPhysOpt.dll`, writes the PhysOpt exe next to the original and verifies it. Options: `-GameDir <path>`,
+`-SkipBuild`, `-ResetIni` (backs up and replaces the game's `HSPhysOpt.ini`), `-VerifyOnly`.
+
+Manual equivalent:
+
 ```powershell
 cd E:\dev\halfsword-opt
 & cmd.exe /c hsphysopt\build.cmd                       # only if the DLL source changed
