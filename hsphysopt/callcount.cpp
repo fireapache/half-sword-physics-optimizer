@@ -18,6 +18,8 @@ namespace
 		volatile LONG64 dtNanos;
 		bool hasDt;
 		bool capture;
+		bool perRcx;
+		int captureArg;
 		Fn8 original;
 		uintptr_t rva;
 		wchar_t label[64];
@@ -32,6 +34,34 @@ namespace
 	uint64_t g_capture[kCaptureMax] = {};
 	volatile LONG g_captureCount = 0;
 	volatile LONG g_captureArmed = 0;
+	int g_nextCaptureArg = 0;
+
+	// Per-'this' (rcx) breakdown for slots in perRcx mode: up to 16 distinct objects.
+	const int kRcxMax = 16;
+	volatile LONG64 g_rcxKey[kRcxMax] = {};
+	volatile LONG64 g_rcxCalls[kRcxMax] = {};
+	volatile LONG64 g_rcxCycles[kRcxMax] = {};
+
+	int RcxIndex(uint64_t key)
+	{
+		for (int i = 0; i < kRcxMax; ++i)
+		{
+			const LONG64 cur = g_rcxKey[i];
+			if (cur == static_cast<LONG64>(key))
+			{
+				return i;
+			}
+			if (cur == 0 && InterlockedCompareExchange64(&g_rcxKey[i], static_cast<LONG64>(key), 0) == 0)
+			{
+				return i;
+			}
+			if (g_rcxKey[i] == static_cast<LONG64>(key))
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
 	double g_cyclesPerMs = 0.0;
 
 	void Calibrate()
@@ -58,7 +88,10 @@ namespace
 			const LONG i = InterlockedIncrement(&g_captureCount) - 1;
 			if (i < kCaptureMax)
 			{
-				g_capture[i] = a;
+				const int which = g_slots[N].captureArg;
+				const uint64_t raw = (which & 3) == 1 ? b : (which & 3) == 2 ? c : (which & 3) == 3 ? d : a;
+				// arg index + 4: record the first qword the argument points to (by-reference handles)
+				g_capture[i] = (which >= 4 && raw > 0x10000) ? *reinterpret_cast<const uint64_t*>(raw) : raw;
 			}
 			else
 			{
@@ -67,7 +100,17 @@ namespace
 		}
 		const uint64_t start = __rdtsc();
 		const uint64_t result = g_slots[N].original(a, b, c, d, e, f, g, h);
-		InterlockedAdd64(&g_slots[N].cycles, static_cast<LONG64>(__rdtsc() - start));
+		const uint64_t spent = __rdtsc() - start;
+		InterlockedAdd64(&g_slots[N].cycles, static_cast<LONG64>(spent));
+		if (g_slots[N].perRcx)
+		{
+			const int k = RcxIndex(a);
+			if (k >= 0)
+			{
+				InterlockedIncrement64(&g_rcxCalls[k]);
+				InterlockedAdd64(&g_rcxCycles[k], static_cast<LONG64>(spent));
+			}
+		}
 		InterlockedIncrement64(&g_slots[N].calls);
 		return result;
 	}
@@ -95,7 +138,7 @@ namespace
 		reinterpret_cast<void*>(&Detour<5>), reinterpret_cast<void*>(&Detour<6>), reinterpret_cast<void*>(&Detour<7>) };
 }
 
-bool CallCount_Add(uintptr_t rva, const std::wstring& label, bool withDt, bool capture)
+bool CallCount_Add(uintptr_t rva, const std::wstring& label, bool withDt, bool capture, bool perRcx)
 {
 	if (g_cyclesPerMs == 0.0)
 	{
@@ -106,6 +149,11 @@ bool CallCount_Add(uintptr_t rva, const std::wstring& label, bool withDt, bool c
 	{
 		if (g_slots[i].used && g_slots[i].rva == rva)
 		{
+			if (capture)
+			{
+				g_slots[i].capture = true;
+				g_slots[i].captureArg = g_nextCaptureArg;
+			}
 			Log(L"count: %ls (rva 0x%llx) already hooked", g_slots[i].label, static_cast<unsigned long long>(rva));
 			return true;
 		}
@@ -138,6 +186,8 @@ bool CallCount_Add(uintptr_t rva, const std::wstring& label, bool withDt, bool c
 		slot.dtNanos = 0;
 		slot.hasDt = withDt;
 		slot.capture = capture;
+		slot.perRcx = perRcx;
+		slot.captureArg = g_nextCaptureArg;
 		slot.used = true;
 		status = MH_EnableHook(target);
 		if (status != MH_OK)
@@ -171,10 +221,29 @@ void CallCount_Report(size_t frames, double wallMs)
 			Log(L"COUNTDT %ls sim_ms=%.1f wall_ms=%.1f sim_per_wall=%.3f avg_dt_ms=%.4f", slot.label, static_cast<double>(dtNanos) / 1e6, wallMs,
 				wallMs > 0.0 ? static_cast<double>(dtNanos) / 1e6 / wallMs : 0.0, calls != 0 ? static_cast<double>(dtNanos) / 1e6 / static_cast<double>(calls) : 0.0);
 		}
+		if (slot.perRcx)
+		{
+			for (int k = 0; k < kRcxMax; ++k)
+			{
+				const LONG64 rc = InterlockedExchange64(&g_rcxCalls[k], 0);
+				const LONG64 cy = InterlockedExchange64(&g_rcxCycles[k], 0);
+				if (g_rcxKey[k] != 0 && rc != 0)
+				{
+					Log(L"COUNTRCX %ls this=%llx calls=%lld per_frame=%.1f ms_per_frame=%.3f", slot.label, static_cast<unsigned long long>(g_rcxKey[k]), rc,
+						frames != 0 ? static_cast<double>(rc) / static_cast<double>(frames) : 0.0,
+						frames != 0 && g_cyclesPerMs > 0.0 ? static_cast<double>(cy) / g_cyclesPerMs / static_cast<double>(frames) : 0.0);
+				}
+			}
+		}
 		Log(L"COUNT %ls calls=%lld frames=%zu per_frame=%.2f ms_per_frame=%.2f ms_per_call=%.3f", slot.label, calls, frames,
 			frames != 0 ? static_cast<double>(calls) / static_cast<double>(frames) : 0.0, frames != 0 ? ms / static_cast<double>(frames) : 0.0,
 			calls != 0 ? ms / static_cast<double>(calls) : 0.0);
 	}
+}
+
+void CallCount_SetCaptureArg(int index)
+{
+	g_nextCaptureArg = index;
 }
 
 void CallCount_CaptureArm()

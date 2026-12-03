@@ -130,13 +130,17 @@ namespace
 			{
 				CallCount_CaptureDump();
 			}
+			else if (action == L"arg")
+			{
+				CallCount_SetCaptureArg(_wtoi(TakeWord(rest).c_str()));
+			}
 			else
 			{
 				const std::wstring label = rest;
 				CallCount_Add(static_cast<uintptr_t>(wcstoull(action.c_str(), nullptr, 16)), label.empty() ? std::wstring(L"capture") : label, false, true);
 			}
 		}
-		else if (verb == L"count" || verb == L"countdt")
+		else if (verb == L"count" || verb == L"countdt" || verb == L"countrcx")
 		{
 			const std::wstring rvaText = TakeWord(rest);
 			if (rvaText.empty())
@@ -144,7 +148,7 @@ namespace
 				Log(L"command: usage: count <rva-hex> [label]");
 				return;
 			}
-			CallCount_Add(static_cast<uintptr_t>(wcstoull(rvaText.c_str(), nullptr, 16)), rest, verb == L"countdt");
+			CallCount_Add(static_cast<uintptr_t>(wcstoull(rvaText.c_str(), nullptr, 16)), rest, verb == L"countdt", false, verb == L"countrcx");
 		}
 		else if (verb == L"poke")
 		{

@@ -13,6 +13,7 @@
 
 namespace
 {
+	bool g_rawLeaf = false;
 	const int kMaxFrames = 48;
 	const size_t kMaxTargets = 512;
 	const size_t kMaxGroups = 64;
@@ -280,7 +281,8 @@ namespace
 				{
 					break;
 				}
-				sample.fn[depth] = entry != nullptr ? base + entry->BeginAddress : pc;
+				// 'raw' mode keeps the exact leaf instruction address (instruction-level hotspots)
+				sample.fn[depth] = (entry != nullptr && !(depth == 0 && g_rawLeaf)) ? base + entry->BeginAddress : pc;
 				sample.raw[depth] = entry == nullptr;
 				++depth;
 				const DWORD64 stackBefore = context.Rsp;
@@ -727,8 +729,21 @@ namespace
 	}
 }
 
-bool Profiler_Start(HMODULE self, int seconds, const std::vector<std::wstring>& prefixes)
+bool Profiler_Start(HMODULE self, int seconds, const std::vector<std::wstring>& prefixesIn)
 {
+	std::vector<std::wstring> prefixes;
+	g_rawLeaf = false;
+	for (const std::wstring& prefix : prefixesIn)
+	{
+		if (prefix == L"raw")
+		{
+			g_rawLeaf = true;
+		}
+		else
+		{
+			prefixes.push_back(prefix);
+		}
+	}
 	bool expected = false;
 	if (!g_running.compare_exchange_strong(expected, true))
 	{

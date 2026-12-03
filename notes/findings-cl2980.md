@@ -109,3 +109,19 @@ Armor collision components do not take part in physics contacts (kinematic query
 query channels 3/25/27). Body ragdolls are ~45% of contacts; the rest is not armor/weapons/sheaths.
 [ArmorCollision] stays Enabled=0. The armor cost on the game thread is the ~700 per-frame kinematic
 component moves (scene-query tree updates), not collision.
+
+## Option 1 (game-thread scene-query tree updates) - investigated 2026-12-03
+- ~700 element updates/frame (4 knights) cost ~4.8 ms/frame on the GT. Path: component move -> body transform ->
+  `0x1d07fe0` -> collection update `0x1cf3720` (calls UpdateElement on every tree of the collection) ->
+  `0x1cf80a0` AABB-tree UpdateElement.
+- Collections have 4 trees (= Chaos buckets Default/Dynamic/DefaultQueryOnly/DynamicQueryOnly); per fighter
+  ~0.65-0.9 ms/frame is ONE tree (static-style), the dynamic tree ~0.08 ms, others ~0.003.
+- The expensive update walks the tree from the root testing old bounds against nodes and scans each
+  overlapping leaf (`0x1cf3350`) - static-tree behaviour; kinematic bodies are sorted into the Default
+  (static) bucket although they move every frame.
+- Each update is a distinct shape (bounds differ in 506/512 consecutive calls): no redundancy to coalesce.
+- Construction-time CVars tested in fresh fights (tree ms/frame 4.4-5.2 = noise): DirtyElementGridCellSize
+  250/0, DirtyElementMaxCellCapacity 256, AABBMaxChildrenInLeaf 32/64, AccelerationStructureCacheOverlappingLeaves 0.
+- p.Chaos.AccelerationStructureSplitStaticDynamic=0 at runtime CRASHES the game (access violation). Never set it.
+- Remaining lever: route kinematic particles to the Dynamic bucket (bucket-selection code is inlined /
+  not yet located). Upper bound ~4 ms/frame (~+10% fps at 40 fps).
