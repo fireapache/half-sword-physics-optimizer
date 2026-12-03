@@ -134,3 +134,20 @@ component moves (scene-query tree updates), not collision.
 - Most likely source: UPrimitiveComponent::UpdateOverlaps after each move of components with GenerateOverlapEvents
   (~700 armor/body pieces). Next: confirm the caller chain, then test GenerateOverlapEvents off on CM_Armor_*
   at runtime (reflection, as armorcol does), or throttle/defer UpdateOverlaps in code.
+
+## Overlap events A/B 2026-12-03 (hands-off harness: bg_launch.py + bg_nav.py + overlap_ab.py)
+In-fight alternating 10 s windows, 4 knights + player, Carnage, off-screen 1280x720 window, uncapped fps.
+| components (match) | count | fps on -> off | overlap queries/frame on -> off |
+|---|---|---|---|
+| CM_Armor_ | 135 | 46.6->46.1, 50.4->48.7 | 451->354, 508->455 |
+| all fighter components (willie) | 1515 | 45.5->52.2, 50.8->58.0 | 622->263, 651->460 |
+| NODE_AddStaticMesh (visual armor) | 183 | noise | unchanged |
+| DM Sphere* (~220 per fighter) | 1130 | noise | unchanged |
+| CharacterMesh (body + head) | 10 | 44.1->50.9, 48.5->54.3 | 506->266, 433->388 |
+| CharacterMesh_Head | 5 | noise | unchanged |
+- The whole gain is the BODY skeletal mesh (CharacterMesh0 = ACharacter Mesh): per-body overlap queries in UpdateOverlaps.
+- Willie_BP binds Mesh ComponentBegin/EndOverlap -> disabling it silences those game events (purpose unknown).
+- Other overlap consumers: Constraint_Weapon_Stuck_BP box, AI_BP/Gesture_BP spheres, arena trigger volumes.
+- Next: throttle the body mesh's UpdateOverlaps (every 2nd/3rd frame) instead of disabling, keeping events.
+- Fight setup via GI_Settings_C: Free Mode Foes Amount (int), Free Mode Tier (byte, 6 used), Free Mode Carnage (bool).
+  Main menu: Button_4 = Play Free Mode, Button_3 = Quit, Button = procedural dungeon. Jester FreeMode Button_1 = start, Button = close.

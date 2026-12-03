@@ -5,6 +5,7 @@
 #include "objdump.h"
 #include "poke.h"
 #include "sqcache.h"
+#include "remote.h"
 
 #include "bench.h"
 #include "log.h"
@@ -119,6 +120,10 @@ namespace
 				return;
 			}
 			Profiler_Start(self, _wtoi(seconds.c_str()), SplitComma(rest));
+		}
+		else if (verb == L"overlaps" || verb == L"exec" || verb == L"funcs" || verb == L"call" || verb == L"instances" || verb == L"names" || verb == L"props" || verb == L"setp" || verb == L"callv")
+		{
+			Remote_Command(verb, rest);
 		}
 		else if (verb == L"sqprobe")
 		{

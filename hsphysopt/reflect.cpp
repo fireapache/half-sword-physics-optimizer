@@ -854,6 +854,46 @@ int Reflect_FindPropertyOffset(const UObject* cls, const wchar_t* propertyName)
 	return -1;
 }
 
+void Reflect_ForEachProperty(const UObject* cls, const std::function<bool(const std::wstring&, const std::wstring&, int)>& visit)
+{
+	const UObject* current = cls;
+	for (int depth = 0; current != nullptr && depth < 32; ++depth)
+	{
+		const uint8_t* field = FirstProperty(current);
+		for (int n = 0; field != nullptr && n < 2048; ++n)
+		{
+			std::wstring name;
+			std::wstring type = L"?";
+			int32_t offset = -1;
+			const uint8_t* fieldClass = nullptr;
+			if (!ReadFieldName(field, name))
+			{
+				break;
+			}
+			uint32_t typeName[2] = {};
+			if (Read(field + 0x8, &fieldClass) && fieldClass != nullptr && Read(fieldClass, &typeName))
+			{
+				type = FormatName(typeName[0], typeName[1]);
+			}
+			Read(field + g_state.propOffsetOffset, &offset);
+			if (!visit(name, type, offset))
+			{
+				return;
+			}
+			if (!Read(field + kFieldNext, &field))
+			{
+				break;
+			}
+		}
+		UObject* super = nullptr;
+		if (!ReadSuper(current, &super))
+		{
+			return;
+		}
+		current = super;
+	}
+}
+
 bool Reflect_Call(UObject* object, UObject* function, void* parms)
 {
 	if (g_state.status != 1 || object == nullptr || function == nullptr)

@@ -57,5 +57,7 @@ int Reflect_ParamOffset(const UObject* function, const wchar_t* paramName);
 // Offset of the named property on the class or a super class; -1 if absent.
 int Reflect_FindPropertyOffset(const UObject* cls, const wchar_t* propertyName);
 
+// Visits the properties of cls then its super classes: (name, field class name, offset). Return false to stop.
+void Reflect_ForEachProperty(const UObject* cls, const std::function<bool(const std::wstring&, const std::wstring&, int)>& visit);
 // UObject::ProcessEvent(function, parms). False on a fault.
 bool Reflect_Call(UObject* object, UObject* function, void* parms);
