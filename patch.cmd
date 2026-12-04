@@ -1,7 +1,7 @@
 @echo off
 rem Installs the PhysOpt build of Half Sword: finds the game in Steam or Epic, builds HSPhysOpt.dll if needed,
 rem writes the PhysOpt exe next to the original. Arguments go to patch.ps1
-rem (e.g. patch.cmd -Rebuild, patch.cmd --path "D:\SteamLibrary\steamapps\common\Half Sword").
+rem (e.g. patch.cmd --rebuild, patch.cmd -l, patch.cmd --path "D:\SteamLibrary\steamapps\common\Half Sword").
 setlocal
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0patch.ps1" %*
 set RC=%ERRORLEVEL%

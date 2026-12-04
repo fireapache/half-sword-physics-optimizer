@@ -6,9 +6,9 @@ Installs the PhysOpt build of Half Sword next to the original exe (finds the gam
 1. Finds Half Sword in Steam (registry, default folders, every library in libraryfolders.vdf, the manifest of
    app 2397300) and in the Epic Games Store (launcher install lists, Epic uninstall entries, default folder).
    The demo is never patched. When the game is installed in both stores you are asked which one to patch
-   (or pass -Store). With -Path no store is searched at all.
+   (or pass --store / -s). With -Path no store is searched at all.
 2. Builds build\HSPhysOpt.dll with Visual Studio / Build Tools (found by vswhere) when it is missing or older
-   than the sources in hsphysopt\. -Rebuild forces a build, -SkipBuild never builds.
+   than the sources in hsphysopt\. --rebuild forces a build, --skip-build (-sb) never builds.
 3. Finds Python 3.8+; when the "pefile" package is missing, creates a private .venv in this folder and
    installs it there (nothing is installed system-wide).
 4. Runs patcher\make_physopt.py: writes HalfSwordUE5-Win64-Shipping-PhysOpt.exe next to the original exe
@@ -17,28 +17,44 @@ Installs the PhysOpt build of Half Sword next to the original exe (finds the gam
 
 .PARAMETER Path
 The game exe to patch (...\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe), or the game folder.
-Needed when the game is not found in any store; when given, no store is searched. Aliases: -p, --path, -GameDir.
+Needed when the game is not found in any store; when given, no store is searched. Aliases: --path, -p, -GameDir.
+
+.PARAMETER Store
+Steam or Epic: which install to patch when the game is in both stores. Aliases: --store, -s.
+
+.PARAMETER ListInstalls
+Show every Half Sword install found (demo included) and exit. Aliases: --list-installs, -l.
+
+.PARAMETER Help
+Show a short usage summary and exit. Aliases: --help, -h.
 
 .EXAMPLE
 .\patch.ps1
-.\patch.ps1 -p "D:\Games\Half Sword\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"
-.\patch.ps1 -Store Epic    # installed in both stores: patch the Epic copy without asking
-.\patch.ps1 -ListInstalls  # show every Half Sword install found (demo included) and exit
-.\patch.ps1 -Rebuild       # always recompile HSPhysOpt.dll
-.\patch.ps1 -ResetIni      # replace the game's HSPhysOpt.ini with the profile (old one backed up)
-.\patch.ps1 -VerifyOnly    # re-check an existing PhysOpt exe against the original
+.\patch.ps1 --path "D:\Games\Half Sword\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"
+.\patch.ps1 --store Epic   # installed in both stores: patch the Epic copy without asking (-s Epic)
+.\patch.ps1 --list-installs  # show every Half Sword install found (demo included) and exit (-l)
+.\patch.ps1 --rebuild      # always recompile HSPhysOpt.dll
+.\patch.ps1 --reset-ini    # replace the game's HSPhysOpt.ini with the profile (old one backed up)
+.\patch.ps1 --verify-only  # re-check an existing PhysOpt exe against the original
 #>
 [CmdletBinding()]
 param(
 	[Alias('p', 'GameDir')]
 	[string]$Path,
+	[Alias('s')]
 	[ValidateSet('Steam', 'Epic')]
 	[string]$Store,
+	[Alias('l', 'list-installs')]
 	[switch]$ListInstalls,
+	[Alias('sb', 'skip-build')]
 	[switch]$SkipBuild,
 	[switch]$Rebuild,
+	[Alias('reset-ini')]
 	[switch]$ResetIni,
+	[Alias('verify-only')]
 	[switch]$VerifyOnly,
+	[Alias('h')]
+	[switch]$Help,
 	[Parameter(ValueFromRemainingArguments = $true)]
 	[string[]]$Rest
 )
@@ -53,14 +69,40 @@ $Dll = Join-Path $Repo 'build\HSPhysOpt.dll'
 # Epic catalog ids of the free demo (same exe layout as the full game, but not supported).
 $EpicDemoIds = @('ee9361e42e7b4c97a83bacad821c78d3', 'fb682f3b899f4be29a4512e65c830d99')
 
+$Usage = @'
+Half Sword PhysOpt installer: finds the game, builds HSPhysOpt.dll if needed, writes the PhysOpt exe
+next to the original exe. The original exe and the game data are never modified.
+
+Usage: patch.cmd [options]          (or: .\patch.ps1 [options])
+
+  -p,  --path <exe|folder>   Game exe to patch (...\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe)
+                             or the game folder. No store is searched. Needed when the game is not found.
+  -s,  --store Steam|Epic    Game installed in both stores: patch this one without asking.
+  -l,  --list-installs       Show every Half Sword install found (demo included) and exit.
+       --rebuild             Always recompile HSPhysOpt.dll.
+  -sb, --skip-build          Never compile; use the existing build\HSPhysOpt.dll.
+       --reset-ini           Back up the game's HSPhysOpt.ini and replace it with the default profile.
+       --verify-only         Re-check an existing PhysOpt exe against the original and exit.
+  -h,  --help                Show this help.
+
+Examples:
+  patch.cmd
+  patch.cmd --store Epic
+  patch.cmd -p "D:\Games\Half Sword\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"
+'@
+if ($Help -or $Path -in '/?', '-?' -or ($Rest | Where-Object { $_ -in '--help', '-h', '/?', '-?' })) {
+	Write-Host $Usage
+	exit 0
+}
+
 # "--path=X" style arguments (PowerShell itself already accepts "--path X" and "--rebuild").
 for ($i = 0; $Rest -and $i -lt $Rest.Count; $i++) {
 	$m = [regex]::Match($Rest[$i], '^--?([A-Za-z-]+)=(.*)$')
 	if ($m.Success -and $m.Groups[1].Value -in 'path', 'p', 'gamedir') { $Path = $m.Groups[2].Value; continue }
 	if ($m.Success -and $m.Groups[1].Value -eq 'store') { $Store = $m.Groups[2].Value; continue }
-	throw "Unknown argument '$($Rest[$i])'. See: Get-Help .\patch.ps1 -Detailed"
+	throw "Unknown argument '$($Rest[$i])'. See: patch.cmd --help"
 }
-if ($Store -and $Store -notin 'Steam', 'Epic') { throw "-Store must be Steam or Epic." }
+if ($Store -and $Store -notin 'Steam', 'Epic') { throw "--store must be Steam or Epic." }
 
 # Runs a native program without letting its stderr turn into a terminating error (Windows PowerShell 5.1).
 function Invoke-Native {
@@ -222,7 +264,7 @@ function Select-Install($installs) {
 	$installs = @($installs)
 	if ($Store) {
 		$installs = @($installs | Where-Object { $_.Store -eq $Store })
-		if (-not $installs) { throw "Half Sword was not found in $Store. Run without -Store, or pass the exe with -p." }
+		if (-not $installs) { throw "Half Sword was not found in $Store. Run without --store, or pass the exe with --path." }
 	}
 	if ($installs.Count -eq 1) { return $installs[0] }
 	Write-Host 'Half Sword is installed in more than one place:'
@@ -230,7 +272,7 @@ function Select-Install($installs) {
 		Write-Host ("  [{0}] {1,-5}  {2}" -f ($i + 1), $installs[$i].Store, $installs[$i].Dir)
 	}
 	if ([Console]::IsInputRedirected) {
-		throw 'Choose one with -Store Steam or -Store Epic (or pass the exe with -p).'
+		throw 'Choose one with --store Steam or --store Epic (or pass the exe with --path).'
 	}
 	while ($true) {
 		$answer = Read-Host "Which one should be patched? [1-$($installs.Count)]"
@@ -313,10 +355,10 @@ if ($ListInstalls) {
 if ($Path) {
 	$GameExe = Resolve-GameExe $Path
 	if (-not $GameExe) {
-		throw "No game exe at '$Path'. Pass the full path of $SourceExe (in <game folder>\$ExeRel)."
+		throw "No game exe at '$Path'. Pass --path with the full path of $SourceExe (in <game folder>\$ExeRel)."
 	}
 	if ((Split-Path $GameExe -Leaf) -ieq $OutExe) { throw "That is the PhysOpt exe; pass the original $SourceExe." }
-	Write-Host "Game exe (from -Path): $GameExe"
+	Write-Host "Game exe (from --path): $GameExe"
 } else {
 	$steam = @(Find-SteamInstalls) | Where-Object { $_ }
 	$epicAll = @(Find-EpicInstalls) | Where-Object { $_ }
@@ -348,8 +390,8 @@ if (Get-Process -Name ($OutExe -replace '\.exe$', '') -ErrorAction SilentlyConti
 
 # --- build ---
 if ($SkipBuild) {
-	if (-not (Test-Path $Dll)) { throw "-SkipBuild was given but $Dll does not exist." }
-	Write-Host 'Build skipped (-SkipBuild).'
+	if (-not (Test-Path $Dll)) { throw "--skip-build was given but $Dll does not exist." }
+	Write-Host 'Build skipped (--skip-build).'
 } elseif (Test-BuildNeeded) {
 	Write-Host 'Building HSPhysOpt.dll...'
 	$r = Invoke-Native -Exe (Join-Path $Repo 'hsphysopt\build.cmd') -Arguments @('dll')
@@ -366,7 +408,7 @@ if ($SkipBuild) {
 		}
 	}
 } else {
-	Write-Host 'HSPhysOpt.dll is up to date (use -Rebuild to force a build).'
+	Write-Host 'HSPhysOpt.dll is up to date (use --rebuild to force a build).'
 }
 
 # --- install ---
@@ -383,7 +425,7 @@ if ($r.Code -ne 0) { throw "make_physopt.py failed ($($r.Code))." }
 if (Test-Path $gameIni) {
 	$extra = Select-String -Path $gameIni -Pattern '^\s*ExtraCommandLine\s*=\s*(.+)$'
 	if ($extra -and $extra.Matches[0].Groups[1].Value.Trim()) {
-		Write-Warning "HSPhysOpt.ini has ExtraCommandLine=$($extra.Matches[0].Groups[1].Value.Trim()) (test leftovers can move the window off-screen; clear it or use -ResetIni)."
+		Write-Warning "HSPhysOpt.ini has ExtraCommandLine=$($extra.Matches[0].Groups[1].Value.Trim()) (test leftovers can move the window off-screen; clear it or use --reset-ini)."
 	}
 }
 

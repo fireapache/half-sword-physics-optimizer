@@ -44,16 +44,16 @@ Requirements: Windows 10/11 x64, Half Sword (Steam or Epic Games Store; the free
 
 Then download or clone this repository and double-click **`patch.cmd`** (or run `.\patch.ps1`). It:
 1. finds the game in your Steam libraries and in the Epic Games Store. If it is installed in both, it asks
-   which one to patch (or pass `-Store Steam` / `-Store Epic`). If it is not found, pass the game exe:
+   which one to patch (or pass `--store Steam` / `--store Epic`, `-s` for short). If it is not found, pass the game exe:
    `patch.cmd --path "<game folder>\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"`
    (`-p` for short; a game folder works too). With `--path` no store is searched.
 2. compiles `HSPhysOpt.dll` if it is missing or older than the sources,
 3. writes `HalfSwordUE5-Win64-Shipping-PhysOpt.exe` next to the original exe, copies the DLL and a default
    `HSPhysOpt.ini`, and verifies that every original section of the exe is byte-identical.
 
-Options: `--path`/`-p <exe>`, `-Store Steam|Epic`, `-ListInstalls` (show every install found, demo included),
-`-Rebuild` (always recompile), `-SkipBuild` (never compile), `-ResetIni` (backs up and replaces the game's
-`HSPhysOpt.ini`), `-VerifyOnly` (re-check an existing PhysOpt exe).
+Options: `--path`/`-p <exe>`, `--store`/`-s Steam|Epic`, `--list-installs`/`-l` (show every install found, demo
+included), `--rebuild` (always recompile), `--skip-build`/`-sb` (never compile), `--reset-ini` (backs up and replaces
+the game's `HSPhysOpt.ini`), `--verify-only` (re-check an existing PhysOpt exe), `--help`/`-h`.
 
 ## Use
 
