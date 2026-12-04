@@ -35,7 +35,7 @@ Later in a fight PhysOpt measured 55-60 fps (p99 ~21 ms). The remaining limit is
 
 ## Install
 
-Requirements: Windows 10/11 x64, Half Sword installed through Steam, and
+Requirements: Windows 10/11 x64, Half Sword (Steam or Epic Games Store; the free demo is not supported), and
 - **Visual Studio 2022 or newer, or the free Build Tools**, with the "Desktop development with C++" workload
   (only needed to compile `HSPhysOpt.dll`; skipped when an up-to-date `build\HSPhysOpt.dll` is present):
   `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
@@ -43,19 +43,24 @@ Requirements: Windows 10/11 x64, Half Sword installed through Steam, and
   (`pefile`) into a private `.venv` inside this folder.
 
 Then download or clone this repository and double-click **`patch.cmd`** (or run `.\patch.ps1`). It:
-1. finds the game in your Steam libraries (pass `-GameDir "<library>\steamapps\common\Half Sword"` otherwise),
+1. finds the game in your Steam libraries and in the Epic Games Store. If it is installed in both, it asks
+   which one to patch (or pass `-Store Steam` / `-Store Epic`). If it is not found, pass the game exe:
+   `patch.cmd --path "<game folder>\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"`
+   (`-p` for short; a game folder works too). With `--path` no store is searched.
 2. compiles `HSPhysOpt.dll` if it is missing or older than the sources,
 3. writes `HalfSwordUE5-Win64-Shipping-PhysOpt.exe` next to the original exe, copies the DLL and a default
    `HSPhysOpt.ini`, and verifies that every original section of the exe is byte-identical.
 
-Options: `-GameDir <path>`, `-Rebuild` (always recompile), `-SkipBuild` (never compile), `-ResetIni` (backs up
-and replaces the game's `HSPhysOpt.ini`), `-VerifyOnly` (re-check an existing PhysOpt exe).
+Options: `--path`/`-p <exe>`, `-Store Steam|Epic`, `-ListInstalls` (show every install found, demo included),
+`-Rebuild` (always recompile), `-SkipBuild` (never compile), `-ResetIni` (backs up and replaces the game's
+`HSPhysOpt.ini`), `-VerifyOnly` (re-check an existing PhysOpt exe).
 
 ## Use
 
 Launch `<Half Sword>\HalfswordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping-PhysOpt.exe` directly
-(with Steam running). The DLL sets `SteamAppId=2397300` for the process. The original exe still launches
-the unmodified game from Steam. The in-game Frame Rate option still applies: raise it above 30 to see the gain.
+(Steam copy: with Steam running; the DLL sets `SteamAppId=2397300` for the process). The original exe still
+launches the unmodified game from its store. Epic copy: start the PhysOpt exe directly; this path is untested
+with the full Epic game, so please report whether it starts without the Epic launcher. The in-game Frame Rate option still applies: raise it above 30 to see the gain.
 
 Back to stock behaviour without uninstalling: set `AsyncInFlightSteps=0` and `p.AsyncPhysicsBlockMode=0`
 in `HSPhysOpt.ini`. Uninstall: delete `HalfSwordUE5-Win64-Shipping-PhysOpt.exe*` and `HSPhysOpt.*` from that folder.

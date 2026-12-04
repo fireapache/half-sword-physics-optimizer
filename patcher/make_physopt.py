@@ -327,7 +327,8 @@ def copy_companions(args, out_dir):
 
 def parse_args():
 	p = argparse.ArgumentParser(description="Create a PhysOpt-importing copy of the Half Sword exe.")
-	p.add_argument("--game-dir", help='the "Half Sword" folder')
+	p.add_argument("--game-dir", help='the "Half Sword" folder (or give --exe)')
+	p.add_argument("--exe", help="the game exe to patch (default: <game-dir>\\" + DEFAULT_EXE + ")")
 	p.add_argument("--dll", help="HSPhysOpt.dll to copy next to the output exe")
 	p.add_argument("--ini", help="default HSPhysOpt.ini (copied only if none exists)")
 	p.add_argument("--out-name", default="HalfSwordUE5-Win64-Shipping-PhysOpt.exe")
@@ -342,9 +343,9 @@ def run(args):
 	if args.verify_only:
 		verify(args.verify_only, args.source)
 		return
-	if not args.game_dir:
-		raise PatchError("--game-dir is required")
-	src = os.path.join(args.game_dir, DEFAULT_EXE)
+	if not args.exe and not args.game_dir:
+		raise PatchError("--exe or --game-dir is required")
+	src = os.path.abspath(args.exe) if args.exe else os.path.join(args.game_dir, DEFAULT_EXE)
 	if not os.path.isfile(src):
 		raise PatchError("source exe not found: " + src)
 	out_dir = args.out_dir or os.path.dirname(src)

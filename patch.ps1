@@ -3,40 +3,64 @@
 Installs the PhysOpt build of Half Sword next to the original exe (finds the game, builds if needed, patches).
 
 .DESCRIPTION
-1. Finds Half Sword through Steam (registry, default install folders, every library in libraryfolders.vdf,
-   the app manifest of app 2397300) unless -GameDir is given.
+1. Finds Half Sword in Steam (registry, default folders, every library in libraryfolders.vdf, the manifest of
+   app 2397300) and in the Epic Games Store (launcher install lists, Epic uninstall entries, default folder).
+   The demo is never patched. When the game is installed in both stores you are asked which one to patch
+   (or pass -Store). With -Path no store is searched at all.
 2. Builds build\HSPhysOpt.dll with Visual Studio / Build Tools (found by vswhere) when it is missing or older
    than the sources in hsphysopt\. -Rebuild forces a build, -SkipBuild never builds.
 3. Finds Python 3.8+; when the "pefile" package is missing, creates a private .venv in this folder and
    installs it there (nothing is installed system-wide).
-4. Runs patcher\make_physopt.py: writes HalfSwordUE5-Win64-Shipping-PhysOpt.exe (original sections verified
-   byte-identical), copies HSPhysOpt.dll, and copies profiles\HSPhysOpt.ini only if none exists.
-The original exe and the game data are never modified. Start the PhysOpt exe to play the optimized build.
-Run it again after every game update.
+4. Runs patcher\make_physopt.py: writes HalfSwordUE5-Win64-Shipping-PhysOpt.exe next to the original exe
+   (original sections verified byte-identical), copies HSPhysOpt.dll, and copies profiles\HSPhysOpt.ini only
+   if none exists. The original exe and the game data are never modified. Run it again after every game update.
+
+.PARAMETER Path
+The game exe to patch (...\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe), or the game folder.
+Needed when the game is not found in any store; when given, no store is searched. Aliases: -p, --path, -GameDir.
 
 .EXAMPLE
 .\patch.ps1
-.\patch.ps1 -GameDir "D:\SteamLibrary\steamapps\common\Half Sword"
+.\patch.ps1 -p "D:\Games\Half Sword\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"
+.\patch.ps1 -Store Epic    # installed in both stores: patch the Epic copy without asking
+.\patch.ps1 -ListInstalls  # show every Half Sword install found (demo included) and exit
 .\patch.ps1 -Rebuild       # always recompile HSPhysOpt.dll
 .\patch.ps1 -ResetIni      # replace the game's HSPhysOpt.ini with the profile (old one backed up)
 .\patch.ps1 -VerifyOnly    # re-check an existing PhysOpt exe against the original
 #>
 [CmdletBinding()]
 param(
-	[string]$GameDir,
+	[Alias('p', 'GameDir')]
+	[string]$Path,
+	[ValidateSet('Steam', 'Epic')]
+	[string]$Store,
+	[switch]$ListInstalls,
 	[switch]$SkipBuild,
 	[switch]$Rebuild,
 	[switch]$ResetIni,
-	[switch]$VerifyOnly
+	[switch]$VerifyOnly,
+	[Parameter(ValueFromRemainingArguments = $true)]
+	[string[]]$Rest
 )
 
 $ErrorActionPreference = 'Stop'
 $Repo = $PSScriptRoot
-$AppId = '2397300'
+$SteamAppId = '2397300'
 $ExeRel = 'HalfSwordUE5\Binaries\Win64'
 $SourceExe = 'HalfSwordUE5-Win64-Shipping.exe'
 $OutExe = 'HalfSwordUE5-Win64-Shipping-PhysOpt.exe'
 $Dll = Join-Path $Repo 'build\HSPhysOpt.dll'
+# Epic catalog ids of the free demo (same exe layout as the full game, but not supported).
+$EpicDemoIds = @('ee9361e42e7b4c97a83bacad821c78d3', 'fb682f3b899f4be29a4512e65c830d99')
+
+# "--path=X" style arguments (PowerShell itself already accepts "--path X" and "--rebuild").
+for ($i = 0; $Rest -and $i -lt $Rest.Count; $i++) {
+	$m = [regex]::Match($Rest[$i], '^--?([A-Za-z-]+)=(.*)$')
+	if ($m.Success -and $m.Groups[1].Value -in 'path', 'p', 'gamedir') { $Path = $m.Groups[2].Value; continue }
+	if ($m.Success -and $m.Groups[1].Value -eq 'store') { $Store = $m.Groups[2].Value; continue }
+	throw "Unknown argument '$($Rest[$i])'. See: Get-Help .\patch.ps1 -Detailed"
+}
+if ($Store -and $Store -notin 'Steam', 'Epic') { throw "-Store must be Steam or Epic." }
 
 # Runs a native program without letting its stderr turn into a terminating error (Windows PowerShell 5.1).
 function Invoke-Native {
@@ -53,6 +77,29 @@ function Invoke-Native {
 	}
 }
 
+function Get-FullPath([string]$p) {
+	return [System.IO.Path]::GetFullPath(($p.Trim().Trim('"') -replace '/', '\' -replace '(?<!^)\\{2,}', '\')).TrimEnd('\')
+}
+
+# The game exe inside a folder: the game root, its Win64 folder, or the exe itself.
+function Resolve-GameExe([string]$p) {
+	if (-not $p) { return $null }
+	$full = Get-FullPath $p
+	if (Test-Path -LiteralPath $full -PathType Leaf) { return $full }
+	foreach ($rel in "$ExeRel\$SourceExe", $SourceExe) {
+		$candidate = Join-Path $full $rel
+		if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+	}
+	return $null
+}
+
+function New-Install([string]$StoreName, [string]$Name, [string]$Dir, [bool]$IsDemo) {
+	$exe = Resolve-GameExe $Dir
+	if (-not $exe) { return $null }
+	return [pscustomobject]@{ Store = $StoreName; Name = $Name; Dir = (Get-FullPath $Dir); Exe = $exe; IsDemo = $IsDemo }
+}
+
+# --- Steam ---
 function Find-SteamLibraries {
 	$roots = @()
 	foreach ($key in 'HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam', 'HKLM:\SOFTWARE\Valve\Steam') {
@@ -78,25 +125,123 @@ function Find-SteamLibraries {
 			}
 		}
 	}
-	return $libraries | Where-Object { $_ -and (Test-Path $_) } | ForEach-Object { [System.IO.Path]::GetFullPath($_) } | Select-Object -Unique
+	return $libraries | Where-Object { $_ -and (Test-Path $_) } | ForEach-Object { Get-FullPath $_ } | Select-Object -Unique
 }
 
-function Find-GameDir {
+function Find-SteamInstalls {
 	foreach ($lib in Find-SteamLibraries) {
 		$folders = @('Half Sword')
-		$manifest = Join-Path $lib "steamapps\appmanifest_$AppId.acf"
+		$manifest = Join-Path $lib "steamapps\appmanifest_$SteamAppId.acf"
 		if (Test-Path $manifest) {
 			$m = [regex]::Match((Get-Content $manifest -Raw), '"installdir"\s+"([^"]+)"')
 			if ($m.Success) { $folders = @($m.Groups[1].Value) + $folders }
 		}
 		foreach ($folder in $folders | Select-Object -Unique) {
-			$candidate = Join-Path $lib "steamapps\common\$folder"
-			if (Test-Path (Join-Path $candidate "$ExeRel\$SourceExe")) { return $candidate }
+			$install = New-Install 'Steam' 'Half Sword' (Join-Path $lib "steamapps\common\$folder") $false
+			if ($install) { return $install }
 		}
 	}
-	return $null
 }
 
+# --- Epic Games Store ---
+# Candidate folders from every place the Epic launcher records installs; each is confirmed by the game exe.
+function Find-EpicInstalls {
+	$found = @{}
+	function Add-Candidate([string]$Dir, [string]$Name, [string[]]$Ids) {
+		if (-not $Dir) { return }
+		$install = New-Install 'Epic' $Name $Dir $false
+		if (-not $install) { return }
+		$demo = ($Name -match 'demo') -or ((Split-Path $install.Dir -Leaf) -match 'demo') -or
+			[bool]($Ids | Where-Object { $_ -and ($EpicDemoIds -contains $_.ToLower()) })
+		$key = $install.Dir.ToLower()
+		if ($found.ContainsKey($key)) {
+			$found[$key].IsDemo = $found[$key].IsDemo -or $demo
+			if ($Name -and $found[$key].Name -eq 'Half Sword (Epic)') { $found[$key].Name = $Name }
+		} else {
+			$install.IsDemo = $demo
+			if (-not $Name) { $install.Name = 'Half Sword (Epic)' }
+			$found[$key] = $install
+		}
+	}
+
+	# New launcher (com.epicgames.eglv2): append-only JSON lines; a snapshot line holds "entries".
+	$jsonl = Join-Path $env:LOCALAPPDATA 'com.epicgames.eglv2\installations.jsonl'
+	if (Test-Path $jsonl) {
+		$latest = @{}
+		foreach ($line in Get-Content $jsonl) {
+			if (-not $line.Trim()) { continue }
+			try { $o = $line | ConvertFrom-Json } catch { continue }
+			$records = if ($o.PSObject.Properties.Name -contains 'entries') { @($o.entries) } else { @($o) }
+			foreach ($r in $records) {
+				if ($r.installationId) { $latest[$r.installationId] = $r }
+			}
+		}
+		foreach ($r in $latest.Values) { Add-Candidate $r.dir '' @($r.itemId, $r.artifactId) }
+	}
+
+	# Classic launcher: one .item JSON per install, plus LauncherInstalled.dat.
+	$programData = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
+	$manifests = Join-Path $programData 'Epic\EpicGamesLauncher\Data\Manifests'
+	if (Test-Path $manifests) {
+		foreach ($file in Get-ChildItem $manifests -Filter *.item -ErrorAction SilentlyContinue) {
+			try { $o = Get-Content $file.FullName -Raw | ConvertFrom-Json } catch { continue }
+			Add-Candidate $o.InstallLocation $o.DisplayName @($o.CatalogItemId, $o.AppName, $o.MainGameAppName)
+		}
+	}
+	$dat = Join-Path $programData 'Epic\UnrealEngineLauncher\LauncherInstalled.dat'
+	if (Test-Path $dat) {
+		try {
+			foreach ($r in (Get-Content $dat -Raw | ConvertFrom-Json).InstallationList) {
+				Add-Candidate $r.InstallLocation '' @($r.ItemId, $r.AppName)
+			}
+		} catch {}
+	}
+
+	# Epic uninstall entries (EpicGames-<artifactId>), with display names.
+	$uninstallKeys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+		'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+		'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+	foreach ($e in Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue) {
+		if ($e.PSChildName -like 'EpicGames-*' -or $e.EpicAppId) {
+			$ids = @($e.PSChildName -replace '^EpicGames-', '') + @("$($e.EpicAppId)" -split ':')
+			Add-Candidate $e.InstallLocation $e.DisplayName $ids
+		}
+	}
+
+	# Default library folder.
+	foreach ($base in $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+		$lib = if ($base) { Join-Path $base 'Epic Games' } else { $null }
+		if ($lib -and (Test-Path $lib)) {
+			foreach ($d in Get-ChildItem $lib -Directory -ErrorAction SilentlyContinue) { Add-Candidate $d.FullName '' @() }
+		}
+	}
+	return $found.Values | Sort-Object Dir
+}
+
+function Select-Install($installs) {
+	$installs = @($installs)
+	if ($Store) {
+		$installs = @($installs | Where-Object { $_.Store -eq $Store })
+		if (-not $installs) { throw "Half Sword was not found in $Store. Run without -Store, or pass the exe with -p." }
+	}
+	if ($installs.Count -eq 1) { return $installs[0] }
+	Write-Host 'Half Sword is installed in more than one place:'
+	for ($i = 0; $i -lt $installs.Count; $i++) {
+		Write-Host ("  [{0}] {1,-5}  {2}" -f ($i + 1), $installs[$i].Store, $installs[$i].Dir)
+	}
+	if ([Console]::IsInputRedirected) {
+		throw 'Choose one with -Store Steam or -Store Epic (or pass the exe with -p).'
+	}
+	while ($true) {
+		$answer = Read-Host "Which one should be patched? [1-$($installs.Count)]"
+		$n = 0
+		if ([int]::TryParse($answer, [ref]$n) -and $n -ge 1 -and $n -le $installs.Count) { return $installs[$n - 1] }
+		$byStore = @($installs | Where-Object { $_.Store -eq $answer.Trim() })
+		if ($byStore.Count -eq 1) { return $byStore[0] }
+	}
+}
+
+# --- Python ---
 # A Python 3.8+ interpreter path, or $null. Skips the Microsoft Store "python" stub (it fails to run).
 function Find-BasePython {
 	$probe = 'import sys; print(sys.executable) if sys.version_info >= (3, 8) else sys.exit(1)'
@@ -155,19 +300,45 @@ function Test-BuildNeeded {
 }
 
 # --- game ---
-if (-not $GameDir) { $GameDir = Find-GameDir }
-if ($GameDir) { $GameDir = [System.IO.Path]::GetFullPath(($GameDir -replace '\\{2,}', '\')) }
-if (-not $GameDir -or -not (Test-Path (Join-Path $GameDir "$ExeRel\$SourceExe"))) {
-	throw 'Half Sword was not found in any Steam library. Pass the folder: .\patch.ps1 -GameDir "<library>\steamapps\common\Half Sword"'
+if ($ListInstalls) {
+	$all = @(Find-SteamInstalls) + @(Find-EpicInstalls) | Where-Object { $_ }
+	if (-not $all) { Write-Host 'No Half Sword install found in Steam or the Epic Games Store.' }
+	foreach ($g in $all) {
+		$tag = if ($g.IsDemo) { '  (demo: not supported)' } else { '' }
+		Write-Host ("{0,-5}  {1}  ->  {2}{3}" -f $g.Store, $g.Name, $g.Exe, $tag)
+	}
+	exit 0
 }
-$BinDir = Join-Path $GameDir $ExeRel
-Write-Host "Game: $GameDir"
+
+if ($Path) {
+	$GameExe = Resolve-GameExe $Path
+	if (-not $GameExe) {
+		throw "No game exe at '$Path'. Pass the full path of $SourceExe (in <game folder>\$ExeRel)."
+	}
+	if ((Split-Path $GameExe -Leaf) -ieq $OutExe) { throw "That is the PhysOpt exe; pass the original $SourceExe." }
+	Write-Host "Game exe (from -Path): $GameExe"
+} else {
+	$steam = @(Find-SteamInstalls) | Where-Object { $_ }
+	$epicAll = @(Find-EpicInstalls) | Where-Object { $_ }
+	$epic = @($epicAll | Where-Object { -not $_.IsDemo })
+	$installs = @($steam) + @($epic) | Where-Object { $_ }
+	if (-not $installs) {
+		$demoNote = ''
+		if (@($epicAll | Where-Object { $_.IsDemo })) { $demoNote = ' (only the demo was found; it is not supported)' }
+		throw ("Half Sword was not found in Steam or the Epic Games Store$demoNote. Pass the game exe:`n" +
+			"  patch.cmd --path `"<game folder>\$ExeRel\$SourceExe`"")
+	}
+	$chosen = Select-Install $installs
+	$GameExe = $chosen.Exe
+	Write-Host "Game: $($chosen.Store) - $($chosen.Dir)"
+}
+$BinDir = Split-Path $GameExe -Parent
 
 $python = Get-PatcherPython
 Write-Host "Python: $python"
 
 if ($VerifyOnly) {
-	$r = Invoke-Native -Exe $python -Arguments @((Join-Path $Repo 'patcher\make_physopt.py'), '--verify-only', (Join-Path $BinDir $OutExe), '--source', (Join-Path $BinDir $SourceExe))
+	$r = Invoke-Native -Exe $python -Arguments @((Join-Path $Repo 'patcher\make_physopt.py'), '--verify-only', (Join-Path $BinDir $OutExe), '--source', $GameExe)
 	exit $r.Code
 }
 
@@ -206,7 +377,7 @@ if ($ResetIni -and (Test-Path $gameIni)) {
 	Write-Host "Old ini backed up to $backup"
 }
 
-$r = Invoke-Native -Exe $python -Arguments @((Join-Path $Repo 'patcher\make_physopt.py'), '--game-dir', $GameDir, '--dll', $Dll, '--ini', (Join-Path $Repo 'profiles\HSPhysOpt.ini'))
+$r = Invoke-Native -Exe $python -Arguments @((Join-Path $Repo 'patcher\make_physopt.py'), '--exe', $GameExe, '--dll', $Dll, '--ini', (Join-Path $Repo 'profiles\HSPhysOpt.ini'))
 if ($r.Code -ne 0) { throw "make_physopt.py failed ($($r.Code))." }
 
 if (Test-Path $gameIni) {
