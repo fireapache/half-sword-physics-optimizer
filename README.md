@@ -7,22 +7,33 @@ work, same step-size rule, real-time simulation. No game data (paks, shipped con
 ## How to use
 
 1. Download or clone this repository.
-2. Double-click **`patch.cmd`** (or run `.\patch.ps1`). Missing [dependencies](#dependencies) are installed
-   first by `setup.cmd`, which it runs by itself (it asks before the large C++ compiler install). It then:
-   1. finds the game in your Steam libraries and in the Epic Games Store. If it is installed in both, it asks
-      which one to patch (or pass `--store Steam` / `--store Epic`, `-s` for short). If it is not found, pass the game exe:
-      `patch.cmd --path "<game folder>\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"`
-      (`-p` for short; a game folder works too). With `--path` no store is searched.
-   2. compiles `HSPhysOpt.dll` if it is missing or older than the sources,
-   3. writes `HalfSwordUE5-Win64-Shipping-PhysOpt.exe` next to the original exe, copies the DLL and a default
-      `HSPhysOpt.ini`, and verifies that every original section of the exe is byte-identical.
+2. Double-click **`patch.cmd`** (or run `.\patch.ps1`).
 
-   Options: `--path`/`-p <exe>`, `--store`/`-s Steam|Epic`, `--list-installs`/`-l` (show every install found, demo
-   included), `--rebuild` (always recompile), `--skip-build`/`-sb` (never compile), `--reset-ini` (backs up and replaces
-   the game's `HSPhysOpt.ini`), `--verify-only` (re-check an existing PhysOpt exe), `--yes`/`-y` (install missing
-   dependencies without asking), `--help`/`-h`.
+## Options
 
-### Playing
+Missing [dependencies](#dependencies) are installed first by `setup.cmd`, which `patch.cmd` runs by itself
+(it asks before the large C++ compiler install). `patch.cmd` then:
+1. finds the game in your Steam libraries and in the Epic Games Store. If it is installed in both, it asks
+   which one to patch (or pass `--store Steam` / `--store Epic`). If it is not found, pass the game exe:
+   `patch.cmd --path "<game folder>\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"`
+   (a game folder works too). With `--path` no store is searched.
+2. compiles `HSPhysOpt.dll` if it is missing or older than the sources,
+3. writes `HalfSwordUE5-Win64-Shipping-PhysOpt.exe` next to the original exe, copies the DLL and a default
+   `HSPhysOpt.ini`, and verifies that every original section of the exe is byte-identical.
+
+| option | short | what it does |
+|---|---|---|
+| `--path <exe or folder>` | `-p` | patch this game exe; no store is searched |
+| `--store Steam\|Epic` | `-s` | game installed in both stores: patch this one without asking |
+| `--list-installs` | `-l` | show every Half Sword install found (demo included) and exit |
+| `--rebuild` | | always recompile `HSPhysOpt.dll` |
+| `--skip-build` | `-sb` | never compile; use the existing `build\HSPhysOpt.dll` |
+| `--reset-ini` | | back up the game's `HSPhysOpt.ini` and replace it with the default profile |
+| `--verify-only` | | re-check an existing PhysOpt exe against the original and exit |
+| `--yes` | `-y` | install missing dependencies without asking |
+| `--help` | `-h` | show the options |
+
+## Playing
 
 Launch `<Half Sword>\HalfswordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping-PhysOpt.exe` directly
 (Steam copy: with Steam running; the DLL sets `SteamAppId=2397300` for the process). The original exe still
