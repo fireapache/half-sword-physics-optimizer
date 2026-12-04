@@ -9,8 +9,8 @@ Installs the PhysOpt build of Half Sword next to the original exe (finds the gam
    (or pass --store / -s). With -Path no store is searched at all.
 2. Builds build\HSPhysOpt.dll with Visual Studio / Build Tools (found by vswhere) when it is missing or older
    than the sources in hsphysopt\. --rebuild forces a build, --skip-build (-sb) never builds.
-3. Finds Python 3.8+; when the "pefile" package is missing, creates a private .venv in this folder and
-   installs it there (nothing is installed system-wide).
+3. Finds Python with the "pefile" package. Anything missing (Python, pefile, the C++ compiler) is installed
+   by setup.ps1, which this script runs by itself (it asks before the large Build Tools install).
 4. Runs patcher\make_physopt.py: writes HalfSwordUE5-Win64-Shipping-PhysOpt.exe next to the original exe
    (original sections verified byte-identical), copies HSPhysOpt.dll, and copies profiles\HSPhysOpt.ini only
    if none exists. The original exe and the game data are never modified. Run it again after every game update.
@@ -53,6 +53,8 @@ param(
 	[switch]$ResetIni,
 	[Alias('verify-only')]
 	[switch]$VerifyOnly,
+	[Alias('y')]
+	[switch]$Yes,
 	[Alias('h')]
 	[switch]$Help,
 	[Parameter(ValueFromRemainingArguments = $true)]
@@ -66,6 +68,8 @@ $ExeRel = 'HalfSwordUE5\Binaries\Win64'
 $SourceExe = 'HalfSwordUE5-Win64-Shipping.exe'
 $OutExe = 'HalfSwordUE5-Win64-Shipping-PhysOpt.exe'
 $Dll = Join-Path $Repo 'build\HSPhysOpt.dll'
+. (Join-Path $Repo 'scripts\deps.ps1')   # Invoke-Native, Find-PatcherPython, Find-BuildTools
+$Setup = Join-Path $Repo 'setup.ps1'
 # Epic catalog ids of the free demo (same exe layout as the full game, but not supported).
 $EpicDemoIds = @('ee9361e42e7b4c97a83bacad821c78d3', 'fb682f3b899f4be29a4512e65c830d99')
 
@@ -83,6 +87,7 @@ Usage: patch.cmd [options]          (or: .\patch.ps1 [options])
   -sb, --skip-build          Never compile; use the existing build\HSPhysOpt.dll.
        --reset-ini           Back up the game's HSPhysOpt.ini and replace it with the default profile.
        --verify-only         Re-check an existing PhysOpt exe against the original and exit.
+  -y,  --yes             Install missing dependencies (setup.cmd) without asking.
   -h,  --help                Show this help.
 
 Examples:
@@ -103,21 +108,6 @@ for ($i = 0; $Rest -and $i -lt $Rest.Count; $i++) {
 	throw "Unknown argument '$($Rest[$i])'. See: patch.cmd --help"
 }
 if ($Store -and $Store -notin 'Steam', 'Epic') { throw "--store must be Steam or Epic." }
-
-# Runs a native program without letting its stderr turn into a terminating error (Windows PowerShell 5.1).
-function Invoke-Native {
-	param([string]$Exe, [string[]]$Arguments, [switch]$Quiet)
-	$old = $ErrorActionPreference
-	$ErrorActionPreference = 'Continue'
-	try {
-		if ($Quiet) { $out = & $Exe @Arguments 2>$null } else { & $Exe @Arguments | Out-Host; $out = $null }
-		return @{ Code = $LASTEXITCODE; Out = $out }
-	} catch {
-		return @{ Code = -1; Out = $null }
-	} finally {
-		$ErrorActionPreference = $old
-	}
-}
 
 function Get-FullPath([string]$p) {
 	return [System.IO.Path]::GetFullPath(($p.Trim().Trim('"') -replace '/', '\' -replace '(?<!^)\\{2,}', '\')).TrimEnd('\')
@@ -283,56 +273,6 @@ function Select-Install($installs) {
 	}
 }
 
-# --- Python ---
-# A Python 3.8+ interpreter path, or $null. Skips the Microsoft Store "python" stub (it fails to run).
-function Find-BasePython {
-	$probe = 'import sys; print(sys.executable) if sys.version_info >= (3, 8) else sys.exit(1)'
-	$candidates = @()
-	$py = Get-Command 'py' -ErrorAction SilentlyContinue
-	if ($py) { $candidates += , @($py.Source, '-3') }
-	foreach ($name in 'python', 'python3') {
-		foreach ($cmd in @(Get-Command $name -All -ErrorAction SilentlyContinue)) {
-			if ($cmd.Source -notlike '*\WindowsApps\*') { $candidates += , @($cmd.Source) }
-		}
-	}
-	foreach ($c in $candidates) {
-		$probeArgs = @($c | Select-Object -Skip 1) + @('-c', $probe)
-		$r = Invoke-Native -Exe $c[0] -Arguments $probeArgs -Quiet
-		if ($r.Code -eq 0 -and $r.Out) {
-			$exe = (@($r.Out)[-1]).ToString().Trim()
-			if (Test-Path $exe) { return $exe }
-		}
-	}
-	return $null
-}
-
-function Test-Pefile([string]$Python) {
-	return (Invoke-Native -Exe $Python -Arguments @('-c', 'import pefile') -Quiet).Code -eq 0
-}
-
-# Python with pefile: the repo .venv, else a system Python that has it, else a new .venv with pefile installed.
-function Get-PatcherPython {
-	$venvPython = Join-Path $Repo '.venv\Scripts\python.exe'
-	if ((Test-Path $venvPython) -and (Test-Pefile $venvPython)) { return $venvPython }
-	$base = Find-BasePython
-	if (-not $base) {
-		throw ('Python 3.8 or newer was not found. Install it (for example: winget install Python.Python.3.12, ' +
-			'or from https://www.python.org with "Add python.exe to PATH"), then run this script again.')
-	}
-	if (Test-Pefile $base) { return $base }
-	if (-not (Test-Path $venvPython)) {
-		Write-Host "Creating a private Python environment in $(Join-Path $Repo '.venv')..."
-		$r = Invoke-Native -Exe $base -Arguments @('-m', 'venv', (Join-Path $Repo '.venv'))
-		if ($r.Code -ne 0 -or -not (Test-Path $venvPython)) { throw "Could not create the .venv with $base." }
-	}
-	Write-Host 'Installing the "pefile" package into .venv...'
-	$r = Invoke-Native -Exe $venvPython -Arguments @('-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', 'pefile')
-	if ($r.Code -ne 0 -or -not (Test-Pefile $venvPython)) {
-		throw "Installing pefile failed. Try manually: `"$venvPython`" -m pip install pefile"
-	}
-	return $venvPython
-}
-
 function Test-BuildNeeded {
 	if ($Rebuild -or -not (Test-Path $Dll)) { return $true }
 	$dllTime = (Get-Item $Dll).LastWriteTimeUtc
@@ -376,7 +316,13 @@ if ($Path) {
 }
 $BinDir = Split-Path $GameExe -Parent
 
-$python = Get-PatcherPython
+$python = Find-PatcherPython
+if (-not $python) {
+	Write-Host 'Python with pefile is missing: running setup.ps1 --python...'
+	& $Setup -Python -Yes:$Yes
+	$python = Find-PatcherPython
+	if (-not $python) { throw 'Python setup failed (see above). Fix it and run this script again, or run setup.cmd.' }
+}
 Write-Host "Python: $python"
 
 if ($VerifyOnly) {
@@ -393,18 +339,20 @@ if ($SkipBuild) {
 	if (-not (Test-Path $Dll)) { throw "--skip-build was given but $Dll does not exist." }
 	Write-Host 'Build skipped (--skip-build).'
 } elseif (Test-BuildNeeded) {
-	Write-Host 'Building HSPhysOpt.dll...'
-	$r = Invoke-Native -Exe (Join-Path $Repo 'hsphysopt\build.cmd') -Arguments @('dll')
-	if ($r.Code -ne 0) {
-		$hint = ''
-		if ($r.Code -eq 2) {
-			$hint = (' Install the free Visual Studio Build Tools with the "Desktop development with C++" workload, e.g.:' +
-				"`n  winget install Microsoft.VisualStudio.2022.BuildTools --override `"--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended`"")
-		}
+	$built = $false
+	if (-not (Find-BuildTools)) {
+		Write-Host 'The C++ compiler (Visual Studio Build Tools) is missing: running setup.ps1 --build-tools...'
+		try { & $Setup -BuildTools -Yes:$Yes } catch { Write-Warning $_.Exception.Message }
+	}
+	if (Find-BuildTools) {
+		Write-Host 'Building HSPhysOpt.dll...'
+		$built = (Invoke-Native -Exe (Join-Path $Repo 'hsphysopt\build.cmd') -Arguments @('dll')).Code -eq 0
+	}
+	if (-not $built) {
 		if (Test-Path $Dll) {
-			Write-Warning "Build failed; using the existing (possibly outdated) $Dll.$hint"
+			Write-Warning "HSPhysOpt.dll was not rebuilt; using the existing (possibly outdated) $Dll."
 		} else {
-			throw "Building HSPhysOpt.dll failed and no build\HSPhysOpt.dll exists.$hint"
+			throw 'HSPhysOpt.dll could not be built (no C++ compiler, or the build failed: see above). Run setup.cmd, then this script again.'
 		}
 	}
 } else {

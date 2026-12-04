@@ -6,9 +6,9 @@ work, same step-size rule, real-time simulation. No game data (paks, shipped con
 
 ## How to use
 
-1. Install the [dependencies](#dependencies) (Visual Studio Build Tools with C++, Python 3.8+).
-2. Download or clone this repository.
-3. Double-click **`patch.cmd`** (or run `.\patch.ps1`). It:
+1. Download or clone this repository.
+2. Double-click **`patch.cmd`** (or run `.\patch.ps1`). Missing [dependencies](#dependencies) are installed
+   first by `setup.cmd`, which it runs by itself (it asks before the large C++ compiler install). It then:
    1. finds the game in your Steam libraries and in the Epic Games Store. If it is installed in both, it asks
       which one to patch (or pass `--store Steam` / `--store Epic`, `-s` for short). If it is not found, pass the game exe:
       `patch.cmd --path "<game folder>\HalfSwordUE5\Binaries\Win64\HalfSwordUE5-Win64-Shipping.exe"`
@@ -19,7 +19,8 @@ work, same step-size rule, real-time simulation. No game data (paks, shipped con
 
    Options: `--path`/`-p <exe>`, `--store`/`-s Steam|Epic`, `--list-installs`/`-l` (show every install found, demo
    included), `--rebuild` (always recompile), `--skip-build`/`-sb` (never compile), `--reset-ini` (backs up and replaces
-   the game's `HSPhysOpt.ini`), `--verify-only` (re-check an existing PhysOpt exe), `--help`/`-h`.
+   the game's `HSPhysOpt.ini`), `--verify-only` (re-check an existing PhysOpt exe), `--yes`/`-y` (install missing
+   dependencies without asking), `--help`/`-h`.
 
 ### Playing
 
@@ -62,12 +63,21 @@ Later in a fight PhysOpt measured 55-60 fps (p99 ~21 ms). The remaining limit is
 
 ## Dependencies
 
-Windows 10/11 x64 and Half Sword from Steam or the Epic Games Store (the free demo is not supported), plus:
-- **Visual Studio 2022 or newer, or the free Build Tools**, with the "Desktop development with C++" workload
-  (only needed to compile `HSPhysOpt.dll`; skipped when an up-to-date `build\HSPhysOpt.dll` is present):
-  `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
-- **Python 3.8+** (`winget install Python.Python.3.12`). The script installs the one package it needs
-  (`pefile`) into a private `.venv` inside this folder.
+Windows 10/11 x64 and Half Sword from Steam or the Epic Games Store (the free demo is not supported).
+Everything else is installed by **`setup.cmd`** (`.\setup.ps1`), which `patch.cmd` runs by itself when something
+is missing. Only what is missing is installed:
+
+- **Python with `pefile`** (no administrator rights, nothing changed system-wide):
+  - a Python 3.8+ is already installed: a private `.venv` in this folder gets `pefile`;
+  - no Python: the official embeddable Python is downloaded from python.org into `.deps\python` (its
+    `python.exe` must carry a valid Python Software Foundation signature), with the `pefile` wheel from PyPI
+    (SHA-256 pinned).
+- **C++ compiler** (only needed to compile `HSPhysOpt.dll`): Microsoft's Visual Studio Build Tools bootstrapper
+  (must carry a valid Microsoft signature) installs only the MSVC x64 compiler and the Windows SDK. This is a few GB
+  and Windows asks for administrator rights once, so setup asks first (`--yes` skips the question). An existing
+  Visual Studio 2019 or newer with the C++ tools is used as is.
+
+`setup.cmd --dry-run` shows what is present and what would be installed; `setup.cmd --help` lists the options.
 
 ## After a game update
 
@@ -88,6 +98,8 @@ recipes in `notes/` and the tools below.
 - `hsphysopt/` - the DLL (MSVC, `build.cmd`; MinHook v1.3.3 vendored, BSD-2)
 - `patcher/` - creates/verifies the PhysOpt exe from the shipping exe
 - `profiles/` - shipped ini
+- `patch.ps1`/`patch.cmd` - installer; `setup.ps1`/`setup.cmd` - dependency setup; `scripts/deps.ps1` - shared
+  dependency detection
 - `notes/` - findings, engine internals, benchmark scene, per-build CVar dump
 - `tools/` - reverse-engineering (`pe_xref.py`, `disas.py`, `build_index.py`, `analyze_profile.py`) and
   benchmarking (`relaunch.py`, `bench_run.py`, `ab_test.py`, `session_bench.py`, `screen_state.py`, `gamectl.py`)
