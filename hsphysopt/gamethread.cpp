@@ -19,6 +19,7 @@ namespace
 	};
 
 	TickFn g_original = nullptr;
+	void (*volatile g_frameCallbacks[4])() = {};
 	bool g_active = false;
 	volatile LONG g_ticks = 0;
 	std::mutex g_mutex;
@@ -44,6 +45,14 @@ namespace
 		InterlockedIncrement(&g_ticks);
 		Drain();
 		g_original(self, deltaSeconds, idleMode);
+		for (int i = 0; i < 4; ++i)
+		{
+			void (*callback)() = g_frameCallbacks[i];
+			if (callback != nullptr)
+			{
+				callback();
+			}
+		}
 	}
 }
 
@@ -75,6 +84,30 @@ bool GameThread_Install(const ImageView& image)
 	g_active = true;
 	Log(L"gamethread: hooked UGameEngine::Tick at rva 0x%x", rva);
 	return true;
+}
+
+void GameThread_AddFrameCallback(void (*fn)())
+{
+	GameThread_RemoveFrameCallback(fn);
+	for (int i = 0; i < 4; ++i)
+	{
+		if (g_frameCallbacks[i] == nullptr)
+		{
+			g_frameCallbacks[i] = fn;
+			return;
+		}
+	}
+}
+
+void GameThread_RemoveFrameCallback(void (*fn)())
+{
+	for (int i = 0; i < 4; ++i)
+	{
+		if (g_frameCallbacks[i] == fn)
+		{
+			g_frameCallbacks[i] = nullptr;
+		}
+	}
 }
 
 bool GameThread_Active()

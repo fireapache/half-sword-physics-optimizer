@@ -23,6 +23,8 @@ struct Config
 	int fpsReportSeconds = 10;
 	// In-flight physics step cap for AsyncPhysicsBlockMode=2 (engine default 3); 0 = leave the engine as is.
 	int asyncInFlightSteps = 8;
+	// Wait for physics on frames where Blueprints teleport a simulating body (see telesync.h).
+	bool teleportSync = true;
 	std::vector<std::wstring> dumpPrefixes;
 	std::vector<std::pair<std::wstring, std::wstring>> cvars;
 	ArmorConfig armor;

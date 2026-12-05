@@ -58,6 +58,14 @@ throws the rest of the simulated time away (measured: 0.64x real time, i.e. slow
 that cap (3 -> 8), so physics runs alongside the game thread and stays real time (measured 0.99-1.00).
 Details and evidence: `notes/findings-cl2980.md`.
 
+Polearm fix (`TeleportSync=1`, on by default): with physics no longer awaited, polearms froze in the air or
+flew away. The game teleports a polearm's physics body every frame during some moves, and the engine ignores
+physics results older than the last such write, so with steps still in flight the weapon stopped following the
+simulation. PhysOpt now waits for physics (the stock behaviour) on exactly the frames where a Blueprint moves a
+simulating body, and nowhere else. Measured over 6 polearm fights: 0 stuck-pose episodes (6-8 per 2-3 fights without
+the fix, 0 with stock stepping), with no measurable frame-rate cost (40.1 vs 38.5 fps; stock stepping 19.0).
+Reproduce with `python tools/polearm_test.py` (see `notes/polearm-glitch.md`).
+
 ## Results (Ryzen 7 1800X, RX 9060 XT, 1280x720 low, frame cap lifted for the test)
 
 4 Knight foes + player, Carnage, first 15 s of 4 fresh fights each (heaviest part of a fight):

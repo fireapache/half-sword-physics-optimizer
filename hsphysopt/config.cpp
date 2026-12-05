@@ -15,6 +15,9 @@ namespace
 		"; normally drops simulation time beyond 3 in-flight steps (slow motion); this raises the cap so physics\r\n"
 		"; stays real time. 0 = leave the engine code untouched (stock behaviour).\r\n"
 		"AsyncInFlightSteps=8\r\n"
+		"; Polearm freeze / fly-away fix: on frames where the game teleports a simulating body (it does this to\r\n"
+		"; polearms every frame during some moves), wait for physics like the stock game does. 0 = off.\r\n"
+		"TeleportSync=1\r\n"
 		"; Extra engine command-line switches (e.g. -foregroundworkers=6). Empty = none.\r\n"
 		"ExtraCommandLine=\r\n"
 		"; Diagnostics: FPS summary line in HSPhysOpt.log every N seconds; CVar dump N seconds after start.\r\n"
@@ -171,6 +174,7 @@ Config Config_Load(HMODULE self)
 	config.reapplyAfterDump = GetPrivateProfileIntW(L"General", L"ReapplyAfterDump", 1, path.c_str()) != 0;
 	config.fpsReportSeconds = static_cast<int>(GetPrivateProfileIntW(L"General", L"FpsReportSeconds", 10, path.c_str()));
 	config.asyncInFlightSteps = static_cast<int>(GetPrivateProfileIntW(L"General", L"AsyncInFlightSteps", 8, path.c_str()));
+	config.teleportSync = GetPrivateProfileIntW(L"General", L"TeleportSync", 1, path.c_str()) != 0;
 
 	wchar_t prefixes[1024] = {};
 	GetPrivateProfileStringW(L"General", L"DumpPrefixes", L"p.,t.MaxFPS", prefixes, static_cast<DWORD>(_countof(prefixes)), path.c_str());

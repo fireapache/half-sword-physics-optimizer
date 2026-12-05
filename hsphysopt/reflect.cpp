@@ -372,7 +372,7 @@ namespace
 		return Read(Bytes(cls) + g_state.superOffset, super);
 	}
 
-	// UClass named `name`: an object of that name whose class is named "Class".
+	// UClass named `name`: an object of that name whose class is named "Class" or "BlueprintGeneratedClass".
 	UObject* ScanClass(const char* name)
 	{
 		std::vector<UObject*> candidates;
@@ -384,7 +384,7 @@ namespace
 		size_t matches = 0;
 		for (UObject* candidate : candidates)
 		{
-			if (ClassNameIs(candidate, "Class"))
+			if (ClassNameIs(candidate, "Class") || ClassNameIs(candidate, "BlueprintGeneratedClass"))
 			{
 				++matches;
 				found = found != nullptr ? found : candidate;

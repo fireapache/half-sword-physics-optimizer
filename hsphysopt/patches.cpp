@@ -90,6 +90,8 @@ namespace
 	// sites; something resets that copy for solvers created after startup, so new fights fell back to
 	// blocking mode. Rewrites each `cmp dword [r13+0x258], imm8` (8 bytes) to
 	// `cmp dword [rip->p.AsyncPhysicsBlockMode], imm8 ; nop` so every solver follows the CVar live.
+	int* g_blockModeGlobal = nullptr;
+
 	void PatchBlockModeReads(uint8_t* text, size_t size, uint8_t* capSite, uintptr_t base)
 	{
 		uint8_t* copySite = nullptr;
@@ -150,6 +152,7 @@ namespace
 				return;
 			}
 		}
+		g_blockModeGlobal = reinterpret_cast<int*>(cvarGlobal);
 		Log(L"patch blockmode_from_cvar: 3 reads now use p.AsyncPhysicsBlockMode (global rva 0x%llx; sites 0x%llx 0x%llx 0x%llx)",
 			static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cvarGlobal) - base),
 			static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(sites[0]) - base),
@@ -208,4 +211,9 @@ void Patches_Apply(HMODULE self, int inFlightSteps)
 	Log(L"patch %hs: in-flight step cap 3 -> %d at rva 0x%llx (%llu ms scan)", kInFlightCap.name, inFlightSteps,
 		static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(immediate) - base), GetTickCount64() - t0);
 	PatchBlockModeReads(text, size, site, base);
+}
+
+int* Patches_BlockModeGlobal()
+{
+	return g_blockModeGlobal;
 }

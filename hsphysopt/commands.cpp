@@ -3,6 +3,8 @@
 #include "armorcol.h"
 #include "callcount.h"
 #include "objdump.h"
+#include "telesync.h"
+#include "weapmon.h"
 #include "poke.h"
 #include "sqcache.h"
 #include "remote.h"
@@ -124,6 +126,15 @@ namespace
 		else if (verb == L"overlaps" || verb == L"exec" || verb == L"funcs" || verb == L"call" || verb == L"instances" || verb == L"names" || verb == L"props" || verb == L"setp" || verb == L"callv")
 		{
 			Remote_Command(verb, rest);
+		}
+		else if (verb == L"telesync")
+		{
+			TeleSync_Enable(TakeWord(rest) == L"on");
+		}
+		else if (verb == L"weapmon")
+		{
+			const std::wstring action = TakeWord(rest);
+			WeapMon_Command(self, action, rest);
 		}
 		else if (verb == L"sqprobe")
 		{

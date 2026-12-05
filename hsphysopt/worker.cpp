@@ -17,6 +17,7 @@
 #include "log.h"
 #include "pe_scan.h"
 #include "reflect.h"
+#include "telesync.h"
 
 #include <vector>
 
@@ -548,6 +549,7 @@ namespace
 		Patches_Apply(context.self, config.asyncInFlightSteps);
 		GameThread_Install(image);
 		Reflect_Setup(self, image);
+		TeleSync_Setup(Patches_BlockModeGlobal(), config.teleportSync && config.asyncInFlightSteps > 0);
 		ArmorCol_Configure(config.armor);
 		Log(L"enabled=%d dumpDelay=%ds reapply=%d fpsReport=%ds cvars=%zu prefixes=%zu", config.enabled ? 1 : 0, config.dumpDelaySeconds,
 			config.reapplyAfterDump ? 1 : 0, config.fpsReportSeconds, config.cvars.size(), config.dumpPrefixes.size());

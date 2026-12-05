@@ -18,12 +18,18 @@ def set_ini(key, value, section="General"):
 	path = os.path.join(GAME, "HSPhysOpt.ini")
 	lines = open(path, encoding="utf-8").read().splitlines()
 	cur = None
+	found = False
+	header = None
 	for i, line in enumerate(lines):
 		s = line.strip()
 		if s.startswith("[") and s.endswith("]"):
 			cur = s[1:-1]
+			header = i if cur == section else header
 		elif cur == section and s.split("=", 1)[0].strip() == key:
 			lines[i] = f"{key}={value}"
+			found = True
+	if not found and header is not None:
+		lines.insert(header + 1, f"{key}={value}")
 	open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
 

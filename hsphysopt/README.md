@@ -52,6 +52,8 @@ deleted, and each command executed and logged as `command: ...`.
 | `objdump [substring]` | dump every PrimitiveComponent (or those matching the case-insensitive substring) to `HSPhysOpt_objdump.txt` |
 | `collresp <substring> <channel> <response>` | `SetCollisionResponseToChannel` on matching non-template components (0 ignore, 1 overlap, 2 block) |
 | `armorcol apply\|off\|on\|status` | force one full armor pass (works with `Enabled=0`) / stop changes (no revert) / re-enable / stats |
+| `weapmon start [label]` / `weapmon stop` | weapon monitor: after every engine tick, one row per weapon and fighter in `HSPhysOpt_weapons.csv` (pose, velocity, holder, length, flags) plus one `CALL` row per Blueprint call that moves or reconfigures a weapon body |
+| `telesync on\|off` | runtime switch of the teleport sync (`TeleportSync` in the ini), for A/B tests |
 
 ### `HSPhysOpt_bench.csv`
 

@@ -6,7 +6,18 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(__file__))
-from bench_run import GAME, command
+from relaunch import GAME
+
+
+def command(text):
+	"""Hands the DLL one command through HSPhysOpt.cmd (the DLL deletes the file once it has read it)."""
+	path = os.path.join(GAME, "HSPhysOpt.cmd")
+	while os.path.exists(path):
+		time.sleep(0.05)
+	with open(path, "w") as f:
+		f.write(text + chr(10))
+	while os.path.exists(path):
+		time.sleep(0.05)
 
 LOG = os.path.join(GAME, "HSPhysOpt.log")
 
@@ -54,10 +65,15 @@ def wait_instance(cls, timeout=90.0):
 def splash():
 	"""Splash screens -> main menu."""
 	wait_instance("UI_StartUpScreen_1_C", 120)
-	time.sleep(2)
-	for i in range(1, 6):
-		call(f"UI_StartUpScreen_{i}_C", "InpActEvt_AnyKey_K2Node_InputKeyEvent_0")
-		time.sleep(2.5)
+	# Skip each page as soon as it exists (any-key event), until the page with the "I understand" button.
+	t_end = time.time() + 60
+	page = 1
+	while page <= 5 and time.time() < t_end:
+		if instances(f"UI_StartUpScreen_{page + 1}_C") > 0:
+			page += 1
+			continue
+		call(f"UI_StartUpScreen_{page}_C", "InpActEvt_AnyKey_K2Node_InputKeyEvent_0")
+		time.sleep(0.4)
 	for _ in range(10):
 		if call("UI_StartUpScreen_6_C", "BndEvt__UI_StartUpScreen_6_Button_0_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"):
 			break
