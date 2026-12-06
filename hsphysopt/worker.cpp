@@ -18,6 +18,7 @@
 #include "pe_scan.h"
 #include "reflect.h"
 #include "telesync.h"
+#include "version.h"
 
 #include <vector>
 
@@ -531,6 +532,7 @@ namespace
 	void RunSession(HMODULE self)
 	{
 		Log_Open(self);
+		Log(L"HSPhysOpt %hs", HSPHYSOPT_VERSION);
 		Context context;
 		context.self = self;
 		context.config = Config_Load(self);

@@ -4,6 +4,8 @@ An alternative launch binary for Half Sword (Early Access 0.7.0.1, custom UE 5.4
 that removes the game thread's stall on physics. Physics itself is unchanged: same solver, same per-step
 work, same step-size rule, real-time simulation. No game data (paks, shipped configs) is modified.
 
+Current version: **1.1** (polearm freeze / fly-away fix), see [CHANGELOG.md](CHANGELOG.md).
+
 ## How to use
 
 1. Download or clone this repository.
@@ -117,6 +119,7 @@ recipes in `notes/` and the tools below.
 - `hsphysopt/` - the DLL (MSVC, `build.cmd`; MinHook v1.3.3 vendored, BSD-2)
 - `patcher/` - creates/verifies the PhysOpt exe from the shipping exe
 - `profiles/` - shipped ini
+- `CHANGELOG.md` - what changed in each version
 - `patch.ps1`/`patch.cmd` - installer; `setup.ps1`/`setup.cmd` - dependency setup; `scripts/deps.ps1` - shared
   dependency detection
 - `notes/` - findings, engine internals, benchmark scene, per-build CVar dump
